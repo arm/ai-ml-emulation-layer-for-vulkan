@@ -545,7 +545,7 @@ AccessState::AccessState(IRContext &ir) : context(ir) {
             StorageT value = load(bufferAt(descriptor.address), uint(int(elementOffset)));
             values[element] = value; // For bool tensors: int(value) != 0.
         } else {
-            values[element] = T(0); // false for bool tensors.
+            values[element] = outOfBoundsValue; // Defaults to zero (false for bool).
         }
     }
     return values;
@@ -556,17 +556,26 @@ AccessState::AccessState(IRContext &ir) : context(ir) {
 // SPIR-V function returns become spvUnsafeArray values, which older MoltenVK
 // shader translation cannot copy into a native Metal array.
 uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uint32_t coordinatesType,
-                               uint32_t elementCount, uint32_t element) {
-    const AccessFunctionKey key{
-        spv::Op::OpTensorReadARM, tensor.elementType, coordinatesType, tensor.rankId, elementCount, element};
+                               uint32_t elementCount, uint32_t element, spv::MemoryAccessMask memoryAccess) {
+    const AccessFunctionKey key{spv::Op::OpTensorReadARM,
+                                tensor.elementType,
+                                coordinatesType,
+                                tensor.rankId,
+                                elementCount,
+                                element,
+                                memoryAccess};
     if (const auto it = state.helpers.find(key); it != state.helpers.end()) {
         return it->second;
     }
     auto &context = state.context;
     const auto descriptor = context.TakeNextId();
     const auto coordinates = context.TakeNextId();
-    auto helper = createAccessFunction(state, tensor.elementType,
-                                       {{state.descriptorType, descriptor}, {coordinatesType, coordinates}});
+    const auto outOfBoundsValue = context.TakeNextId();
+    // Passing the bounds value as a parameter keeps it out of the helper key
+    // and avoids duplicating the helper body for different bounds values.
+    auto helper = createAccessFunction(
+        state, tensor.elementType,
+        {{state.descriptorType, descriptor}, {coordinatesType, coordinates}, {tensor.elementType, outOfBoundsValue}});
     InstructionBuilder builder(&context, helper.entry.get());
     const auto zero = nullConstant(context, state.uint64Type);
     // Stop accumulating after the first invalid coordinate, preserving the valid prefix.
@@ -597,7 +606,9 @@ uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uin
 
     builder.SetInsertPoint(load.get());
     const auto pointer = emitReadElementPointer(state, builder, tensor, descriptor, elementOffset);
-    auto value = builder.AddLoad(pointer.storageType, pointer.id, pointer.alignment)->result_id();
+    auto *elementLoad = builder.AddLoad(pointer.storageType, pointer.id, pointer.alignment);
+    elementLoad->SetInOperand(1, {static_cast<uint32_t>(memoryAccess)});
+    auto value = elementLoad->result_id();
     if (context.get_type_mgr()->GetType(tensor.elementType)->AsBool()) {
         // Widen before comparing so byte storage does not require Int8 arithmetic.
         // Every nonzero byte represents true.
@@ -610,10 +621,8 @@ uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uin
     builder.AddBranch(merge->id());
 
     builder.SetInsertPoint(merge.get());
-    const auto result = builder
-                            .AddPhi(tensor.elementType,
-                                    {nullConstant(context, tensor.elementType), elementBounds.block, value, load->id()})
-                            ->result_id();
+    const auto result =
+        builder.AddPhi(tensor.elementType, {outOfBoundsValue, elementBounds.block, value, load->id()})->result_id();
     builder.AddUnaryOp(0, spv::Op::OpReturnValue, result);
     helper.blocks.push_back(std::move(load));
     helper.blocks.push_back(std::move(merge));
@@ -640,9 +649,14 @@ uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uin
 // C++ emits one scalar helper per lane, without a shader loop. Scalar function
 // parameters avoid array argument copies in the generated MSL.
 uint32_t getOrCreateWriteHelper(AccessState &state, const TensorType &tensor, uint32_t coordinatesType,
-                                uint32_t elementCount, uint32_t element) {
-    const AccessFunctionKey key{
-        spv::Op::OpTensorWriteARM, tensor.elementType, coordinatesType, tensor.rankId, elementCount, element};
+                                uint32_t elementCount, uint32_t element, spv::MemoryAccessMask memoryAccess) {
+    const AccessFunctionKey key{spv::Op::OpTensorWriteARM,
+                                tensor.elementType,
+                                coordinatesType,
+                                tensor.rankId,
+                                elementCount,
+                                element,
+                                memoryAccess};
     if (const auto it = state.helpers.find(key); it != state.helpers.end()) {
         return it->second;
     }
@@ -679,12 +693,11 @@ uint32_t getOrCreateWriteHelper(AccessState &state, const TensorType &tensor, ui
         storedValue = builder.AddSelect(integerType, storedValue, one, nullConstant(context, integerType))->result_id();
         storedValue = builder.AddUnaryOp(pointer.storageType, spv::Op::OpSConvert, storedValue)->result_id();
     }
-    builder.AddInstruction(
-        makeInstruction(context, spv::Op::OpStore, 0, 0,
-                        {idOperand(pointer.id),
-                         idOperand(storedValue),
-                         {SPV_OPERAND_TYPE_MEMORY_ACCESS, {static_cast<uint32_t>(spv::MemoryAccessMask::Aligned)}},
-                         {SPV_OPERAND_TYPE_LITERAL_INTEGER, {pointer.alignment}}}));
+    builder.AddInstruction(makeInstruction(context, spv::Op::OpStore, 0, 0,
+                                           {idOperand(pointer.id),
+                                            idOperand(storedValue),
+                                            {SPV_OPERAND_TYPE_MEMORY_ACCESS, {static_cast<uint32_t>(memoryAccess)}},
+                                            {SPV_OPERAND_TYPE_LITERAL_INTEGER, {pointer.alignment}}}));
     builder.AddBranch(merge->id());
 
     builder.SetInsertPoint(merge.get());

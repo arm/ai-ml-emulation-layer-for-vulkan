@@ -44,11 +44,12 @@ struct AccessFunctionKey {
     uint32_t rankId;
     uint32_t elementCount;
     uint32_t element;
+    spv::MemoryAccessMask memoryAccess;
 
     bool operator<(const AccessFunctionKey &other) const {
-        return std::tie(operation, valueType, coordinatesType, rankId, elementCount, element) <
+        return std::tie(operation, valueType, coordinatesType, rankId, elementCount, element, memoryAccess) <
                std::tie(other.operation, other.valueType, other.coordinatesType, other.rankId, other.elementCount,
-                        other.element);
+                        other.element, other.memoryAccess);
     }
 };
 
@@ -65,9 +66,9 @@ struct AccessState {
 };
 
 uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uint32_t coordinatesType,
-                               uint32_t elementCount, uint32_t element = 0);
+                               uint32_t elementCount, uint32_t element, spv::MemoryAccessMask memoryAccess);
 uint32_t getOrCreateWriteHelper(AccessState &state, const TensorType &tensor, uint32_t coordinatesType,
-                                uint32_t elementCount, uint32_t element = 0);
+                                uint32_t elementCount, uint32_t element, spv::MemoryAccessMask memoryAccess);
 uint32_t emitSizeQuery(AccessState &state, InstructionBuilder &builder, uint32_t descriptor, uint32_t dimension);
 
 } // namespace mlsdk::el::layer::tensor_spirv

@@ -9,6 +9,7 @@
 #include "tensor_descriptor_layout.hpp"
 
 #include "source/opt/pass.h"
+#include "source/opt/reflect.h"
 
 #include <spirv-tools/optimizer.hpp>
 
@@ -384,9 +385,36 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
         } else {
             const bool write = inst->opcode() == spv::Op::OpTensorWriteARM;
             const uint32_t maskIndex = write ? 3 : 2;
-            if (inst->NumInOperands() > maskIndex && inst->GetSingleWordInOperand(maskIndex) != 0) {
-                // TODO: Support explicit bounds values and tensor memory operands.
+            const auto operands = inst->NumInOperands() > maskIndex ? inst->GetSingleWordInOperand(maskIndex) : 0;
+            constexpr auto nontemporal = static_cast<uint32_t>(spv::TensorOperandsMask::NontemporalARM);
+            constexpr auto explicitBounds = static_cast<uint32_t>(spv::TensorOperandsMask::OutOfBoundsValueARM);
+            const auto supportedOperands = nontemporal | (write ? 0 : explicitBounds);
+            if ((operands & ~supportedOperands) != 0) {
+                // TODO: Translate tensor memory availability and visibility operands.
                 return reportError("Unsupported TensorARM access operands");
+            }
+            auto memoryAccess = spv::MemoryAccessMask::Aligned;
+            if (operands & nontemporal) {
+                memoryAccess = memoryAccess | spv::MemoryAccessMask::Nontemporal;
+            }
+            uint32_t outOfBoundsValue = 0;
+            if (operands & explicitBounds) {
+                if (inst->NumInOperands() <= maskIndex + 1) {
+                    return reportError("Malformed SPIR-V: missing TensorARM out-of-bounds value");
+                }
+                outOfBoundsValue = inst->GetSingleWordInOperand(maskIndex + 1);
+                const auto *value = definition(outOfBoundsValue);
+                if (!value) {
+                    return false;
+                }
+                if (value->type_id() != tensor.elementType || !spvtools::opt::IsConstantInst(value->opcode())) {
+                    return reportError(
+                        "Malformed SPIR-V: TensorARM out-of-bounds value must be a constant of the element type");
+                }
+            }
+            if (!write && outOfBoundsValue == 0) {
+                outOfBoundsValue =
+                    context.get_constant_mgr()->GetNullConstId(context.get_type_mgr()->GetType(tensor.elementType));
             }
             const auto coordinates = inst->GetSingleWordInOperand(1);
             const auto *coordinateValue = definition(coordinates);
@@ -444,11 +472,14 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
                 std::vector<uint32_t> arguments{descriptor, coordinates};
                 if (write) {
                     arguments.push_back(inst->GetSingleWordInOperand(2));
-                    const auto helper = getOrCreateWriteHelper(state, tensor, coordinatesType, elementCount);
+                    const auto helper =
+                        getOrCreateWriteHelper(state, tensor, coordinatesType, elementCount, 0, memoryAccess);
                     result = builder.AddFunctionCall(context.get_type_mgr()->GetVoidTypeId(), helper, arguments)
                                  ->result_id();
                 } else {
-                    const auto helper = getOrCreateReadHelper(state, tensor, coordinatesType, elementCount);
+                    arguments.push_back(outOfBoundsValue);
+                    const auto helper =
+                        getOrCreateReadHelper(state, tensor, coordinatesType, elementCount, 0, memoryAccess);
                     result = builder.AddFunctionCall(tensor.elementType, helper, arguments)->result_id();
                 }
             } else if (write) {
@@ -456,7 +487,8 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
                 for (uint32_t element = 0; element < elementCount; ++element) {
                     const auto elementValue =
                         builder.AddCompositeExtract(tensor.elementType, value, {element})->result_id();
-                    const auto helper = getOrCreateWriteHelper(state, tensor, coordinatesType, elementCount, element);
+                    const auto helper =
+                        getOrCreateWriteHelper(state, tensor, coordinatesType, elementCount, element, memoryAccess);
                     builder.AddFunctionCall(context.get_type_mgr()->GetVoidTypeId(), helper,
                                             {descriptor, coordinates, elementValue});
                 }
@@ -464,9 +496,12 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
             } else {
                 std::vector<uint32_t> elements;
                 for (uint32_t element = 0; element < elementCount; ++element) {
-                    const auto helper = getOrCreateReadHelper(state, tensor, coordinatesType, elementCount, element);
+                    const auto helper =
+                        getOrCreateReadHelper(state, tensor, coordinatesType, elementCount, element, memoryAccess);
                     elements.push_back(
-                        builder.AddFunctionCall(tensor.elementType, helper, {descriptor, coordinates})->result_id());
+                        builder
+                            .AddFunctionCall(tensor.elementType, helper, {descriptor, coordinates, outOfBoundsValue})
+                            ->result_id());
                 }
                 result = builder.AddCompositeConstruct(inst->type_id(), elements)->result_id();
             }
