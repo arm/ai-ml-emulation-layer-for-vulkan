@@ -56,6 +56,9 @@ struct AccessFunctionKey {
 struct AccessState {
     explicit AccessState(IRContext &context);
 
+    // Signature contains the exact return type ID followed by parameter type IDs.
+    uint32_t getOrCreateFunctionType(const std::vector<uint32_t> &signature);
+
     IRContext &context;
     uint32_t uint64Type;
     uint32_t descriptorType;
