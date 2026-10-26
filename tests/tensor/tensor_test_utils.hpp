@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -42,13 +43,17 @@ struct TensorShaderSource {
     std::string declarations;
     std::string body;
     std::string extensions;
+    std::array<uint32_t, 3> localSize{1, 1, 1};
 };
 
 // Extra declarations precede the bindings so they can define rank constants.
 // The shader body stays explicit in each test; only boilerplate is generated.
 inline std::vector<uint32_t> compileTensorShader(const TensorShaderSource &shader) {
     std::string source = "#version 460\n#extension GL_ARM_tensors : require\n" + shader.extensions +
-                         "\nlayout(local_size_x = 1) in;\n" + shader.declarations + "\n";
+                         "\nlayout(local_size_x = " + std::to_string(shader.localSize[0]) +
+                         ", local_size_y = " + std::to_string(shader.localSize[1]) +
+                         ", local_size_z = " + std::to_string(shader.localSize[2]) + ") in;\n" + shader.declarations +
+                         "\n";
     for (const auto &tensor : shader.tensors) {
         source += "layout(set = " + std::to_string(tensor.set) + ", binding = " + std::to_string(tensor.binding) +
                   ") " + tensor.memoryQualifiers + " uniform tensorARM<" + tensor.elementType + ", " + tensor.rank +

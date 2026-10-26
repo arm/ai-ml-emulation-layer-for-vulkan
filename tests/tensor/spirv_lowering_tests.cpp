@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -380,25 +381,206 @@ layout(set = 0, binding = 1, std430) buffer Results { uint width; } results;
     }
 }
 
-TEST(TensorSpirvLowering, RejectsNonUniformDescriptorIndexing) {
+void expectNonUniformMetadataLoads(const std::vector<uint32_t> &spirv, size_t expectedLoads) {
+    std::string disassembly;
+    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Disassemble(spirv, &disassembly));
+    EXPECT_NE(disassembly.find("OpCapability UniformBufferArrayNonUniformIndexing"), std::string::npos);
+    EXPECT_EQ(disassembly.find("OpCapability UniformBufferArrayDynamicIndexing"), std::string::npos);
+    EXPECT_EQ(disassembly.find("StorageTensorArrayNonUniformIndexingARM"), std::string::npos);
+    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(spirv));
+    std::set<uint32_t> uniformPointerTypes;
+    std::set<uint32_t> uniformPointers;
+    std::set<uint32_t> nonUniformIds;
+    size_t loads = 0;
+    for (size_t offset = 5; offset < spirv.size(); offset += spirv[offset] >> 16) {
+        const auto *words = spirv.data() + offset;
+        const auto opcode = static_cast<spv::Op>(words[0] & 0xffff);
+        if (opcode == spv::Op::OpDecorate && words[2] == uint32_t(spv::DecorationNonUniform)) {
+            nonUniformIds.insert(words[1]);
+        } else if (opcode == spv::Op::OpTypePointer && words[2] == uint32_t(spv::StorageClassUniform)) {
+            uniformPointerTypes.insert(words[1]);
+        } else if ((opcode == spv::Op::OpAccessChain || opcode == spv::Op::OpInBoundsAccessChain) &&
+                   uniformPointerTypes.count(words[1])) {
+            uniformPointers.insert(words[2]);
+        } else if (opcode == spv::Op::OpLoad && uniformPointers.count(words[3])) {
+            ++loads;
+            EXPECT_TRUE(nonUniformIds.count(words[3])) << "Metadata pointer %" << words[3];
+        }
+    }
+    EXPECT_EQ(loads, expectedLoads);
+}
+
+TEST(TensorSpirvLowering, LowersNonUniformDescriptorIndexingAndArguments) {
     const auto input = utils::glslToSpirv(R"(
 #version 460
 #extension GL_ARM_tensors : require
 #extension GL_EXT_nonuniform_qualifier : require
 layout(local_size_x = 2) in;
-layout(set = 0, binding = 0) uniform tensorARM<uint, 1> data[2];
+layout(constant_id = 0) const uint COUNT = 2;
+layout(set = 0, binding = 0) uniform tensorARM<uint, 1> sources[COUNT];
+layout(set = 0, binding = 1) uniform tensorARM<uint, 1> destinations[COUNT];
+uint readLast(readonly tensorARM<uint, 1> source) {
+    uint value;
+    tensorReadARM(source, uint[](tensorSizeARM(source, 0) - 1), value);
+    return value;
+}
+void copy(readonly tensorARM<uint, 1> source, writeonly tensorARM<uint, 1> destination) {
+    tensorWriteARM(destination, uint[](0), readLast(source));
+}
+void forward(readonly tensorARM<uint, 1> source, writeonly tensorARM<uint, 1> destination) {
+    copy(source, destination);
+}
 void main() {
-    tensorWriteARM(data[nonuniformEXT(gl_LocalInvocationID.x)], uint[](0), 1u);
+    uint lane = gl_LocalInvocationID.x;
+    uint value;
+    tensorReadARM(sources[nonuniformEXT(lane)], uint[](0), value);
+    tensorWriteARM(destinations[nonuniformEXT(1 - lane)], uint[](0), value);
+    tensorWriteARM(destinations[nonuniformEXT(lane)], uint[](0), tensorSizeARM(sources[nonuniformEXT(lane)], 0));
+    forward(sources[nonuniformEXT(lane)], destinations[nonuniformEXT(1 - lane)]);
 }
 )");
-    auto spirv = input;
-    bool loweredTensorCompute = true;
-    std::string diagnostic;
-    EXPECT_FALSE(lowerTensorSpirv(spirv, loweredTensorCompute, captureDiagnostic(diagnostic)));
-    EXPECT_FALSE(loweredTensorCompute);
-    EXPECT_TRUE(spirv.empty());
-    EXPECT_NE(diagnostic.find("non-uniform"), std::string::npos);
+    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(input));
+    for (const bool inBounds : {false, true}) {
+        auto spirv = input;
+        if (inBounds) {
+            for (size_t offset = 5; offset < spirv.size(); offset += spirv[offset] >> 16) {
+                if ((spirv[offset] & 0xffff) == uint32_t(spv::Op::OpAccessChain)) {
+                    spirv[offset] = (spirv[offset] & 0xffff0000) | uint32_t(spv::Op::OpInBoundsAccessChain);
+                }
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+        ASSERT_NO_FATAL_FAILURE(expectNonUniformMetadataLoads(spirv, 6));
+        EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));
+        ASSERT_NO_FATAL_FAILURE(expectSpecialized(spirv, {{0, {4}}}));
+    }
 }
+
+TEST(TensorSpirvLowering, PreservesNonUniformThroughChainedDescriptorSelections) {
+    // Only the index is decorated; a pointer-preserving chain must retain non-uniformity.
+    auto spirv = assemble(R"(
+OpCapability Shader
+OpCapability TensorsARM
+OpCapability ShaderNonUniform
+OpCapability StorageTensorArrayNonUniformIndexingARM
+OpExtension "SPV_ARM_tensors"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %data %invocation
+OpExecutionMode %main LocalSize 2 1 1
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 0
+OpDecorate %invocation BuiltIn LocalInvocationIndex
+OpDecorate %index NonUniform
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%zero = OpConstant %uint 0
+%one = OpConstant %uint 1
+%two = OpConstant %uint 2
+%tensor = OpTypeTensorARM %uint %one
+%pointer = OpTypePointer UniformConstant %tensor
+%array = OpTypeArray %tensor %two
+%arrayPointer = OpTypePointer UniformConstant %array
+%data = OpVariable %arrayPointer UniformConstant
+%inputPointer = OpTypePointer Input %uint
+%invocation = OpVariable %inputPointer Input
+%function = OpTypeFunction %void
+%main = OpFunction %void None %function
+%entry = OpLabel
+%index = OpLoad %uint %invocation
+%element = OpAccessChain %pointer %data %index
+%selected = OpInBoundsAccessChain %pointer %element
+%loaded = OpLoad %tensor %selected
+%size = OpTensorQuerySizeARM %uint %loaded %zero
+OpReturn
+OpFunctionEnd
+)");
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+    ASSERT_NO_FATAL_FAILURE(expectNonUniformMetadataLoads(spirv, 1));
+}
+
+class TensorSpirvLoweringNonUniform : public testing::TestWithParam<std::tuple<bool, std::string>> {};
+
+TEST_P(TensorSpirvLoweringNonUniform, PreservesTensorValuesAndParameters) {
+    // A callee's tensor load can carry NonUniform even when its caller's pointer does not.
+    const auto &[pointerParameter, decorated] = GetParam();
+    const std::string parameterType = pointerParameter ? "%pointer" : "%tensor";
+    std::string source = R"(
+OpCapability Shader
+OpCapability TensorsARM
+OpCapability ShaderNonUniform
+OpCapability StorageTensorArrayNonUniformIndexingARM
+OpExtension "SPV_ARM_tensors"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %data %invocation
+OpExecutionMode %main LocalSize 2 1 1
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 0
+OpDecorate %invocation BuiltIn LocalInvocationIndex
+OpDecorate )";
+    source += decorated;
+    source += R"( NonUniform
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%zero = OpConstant %uint 0
+%one = OpConstant %uint 1
+%two = OpConstant %uint 2
+%tensor = OpTypeTensorARM %uint %one
+%pointer = OpTypePointer UniformConstant %tensor
+%array = OpTypeArray %tensor %two
+%arrayPointer = OpTypePointer UniformConstant %array
+%data = OpVariable %arrayPointer UniformConstant
+%inputPointer = OpTypePointer Input %uint
+%invocation = OpVariable %inputPointer Input
+%coordinatesType = OpTypeArray %uint %one
+%coordinates = OpConstantNull %coordinatesType
+%mainType = OpTypeFunction %void
+%helperType = OpTypeFunction %void )";
+    source += parameterType;
+    source += R"(
+%main = OpFunction %void None %mainType
+%entry = OpLabel
+%index = OpLoad %uint %invocation
+%selected = OpAccessChain %pointer %data %index
+)";
+    source += pointerParameter ? "" : "%loaded = OpLoad %tensor %selected\n";
+    source += "%call = OpFunctionCall %void %forward ";
+    source += pointerParameter ? "%selected" : "%loaded";
+    source += R"(
+OpReturn
+OpFunctionEnd
+%forward = OpFunction %void None %helperType
+%forwarded = OpFunctionParameter )";
+    source += parameterType;
+    source += R"(
+%forwardEntry = OpLabel
+%forwardCall = OpFunctionCall %void %helper %forwarded
+OpReturn
+OpFunctionEnd
+%helper = OpFunction %void None %helperType
+%parameter = OpFunctionParameter )";
+    source += parameterType;
+    source += R"(
+%body = OpLabel
+)";
+    source += pointerParameter ? "%loaded = OpLoad %tensor %parameter\n" : "";
+    source += "%size = OpTensorQuerySizeARM %uint ";
+    source += pointerParameter ? "%loaded" : "%parameter";
+    source += R"( %zero
+OpReturn
+OpFunctionEnd
+)";
+    auto spirv = assemble(source);
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+    ASSERT_NO_FATAL_FAILURE(expectNonUniformMetadataLoads(spirv, 1));
+}
+
+INSTANTIATE_TEST_SUITE_P(DecoratedIds, TensorSpirvLoweringNonUniform,
+                         testing::Combine(testing::Bool(),
+                                          testing::Values("%data", "%index", "%selected", "%loaded", "%parameter")),
+                         [](const auto &info) {
+                             return std::string(std::get<0>(info.param) ? "Pointer_" : "Value_") +
+                                    std::get<1>(info.param).substr(1);
+                         });
 
 class TensorSpirvLoweringFunctionArguments : public testing::TestWithParam<std::string> {};
 

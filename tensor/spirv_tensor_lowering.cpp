@@ -49,8 +49,10 @@ struct TensorModule {
     std::vector<std::pair<Instruction *, uint32_t>> pointerArguments;
     // Read, write or size-query instruction paired with its original tensor type information.
     std::vector<std::pair<Instruction *, TensorType>> accesses;
-    // At least one descriptor-array index is not a literal or specialization constant.
-    bool dynamicIndexing = false;
+    // Pairs of value IDs identifying the same descriptor across loads and calls.
+    std::vector<std::pair<uint32_t, uint32_t>> descriptorAliases;
+    // Descriptor value/pointer IDs requiring non-uniform metadata accesses.
+    std::set<uint32_t> nonUniformDescriptors;
 };
 
 class TensorLoweringPass final : public spvtools::opt::Pass {
@@ -66,7 +68,6 @@ class TensorLoweringPass final : public spvtools::opt::Pass {
     // Success with no literal value denotes a specialization constant, not an error.
     bool integerConstant(uint32_t id, std::optional<uint64_t> &value);
     bool requireUses(uint32_t id, std::initializer_list<spv::Op> supported);
-    bool requireUniformDescriptor(const Instruction &inst);
     bool collectTensors(TensorModule &tensors);
     bool transformInterfaces(AccessState &state, const TensorModule &tensors);
     bool transformFunctions(AccessState &state, const TensorModule &tensors);
@@ -135,17 +136,44 @@ bool TensorLoweringPass::requireUses(uint32_t id, std::initializer_list<spv::Op>
     });
 }
 
-bool TensorLoweringPass::requireUniformDescriptor(const Instruction &inst) {
-    const auto check = [&](uint32_t id) {
-        if (context()->get_decoration_mgr()->HasDecoration(id, spv::Decoration::NonUniform)) {
-            // TODO: Translate non-uniform tensor descriptor indexing.
-            return reportError("Unsupported non-uniform TensorARM descriptor indexing");
-        }
-        return true;
+void collectNonUniformDescriptors(IRContext &context, TensorModule &tensors) {
+    auto *decorations = context.get_decoration_mgr();
+    const auto collect = [&](Instruction *inst) {
+        inst->ForEachId([&](const uint32_t *id) {
+            if (decorations->HasDecoration(*id, spv::Decoration::NonUniform)) {
+                tensors.nonUniformDescriptors.insert(inst->result_id());
+            }
+        });
     };
-    // WhileEachInId excludes the result type and result ID; check those too.
-    return check(inst.type_id()) && check(inst.result_id()) &&
-           inst.WhileEachInId([&](const uint32_t *id) { return check(*id); });
+    for (auto *selection : tensors.accessChains) {
+        collect(selection);
+    }
+    for (auto *load : tensors.loads) {
+        collect(load);
+    }
+    for (auto *parameter : tensors.parameters) {
+        collect(parameter);
+    }
+    // A tensor load and a function argument refer to the same descriptor as
+    // their pointer and parameter. A NonUniform decoration on either side must
+    // reach the metadata load, which can move from a callee to its call site.
+    // Propagate across nested calls independently of function declaration order.
+    bool changed;
+    do {
+        changed = false;
+        for (const auto &[source, destination] : tensors.descriptorAliases) {
+            if (tensors.nonUniformDescriptors.count(source) || tensors.nonUniformDescriptors.count(destination)) {
+                changed |= tensors.nonUniformDescriptors.insert(source).second;
+                changed |= tensors.nonUniformDescriptors.insert(destination).second;
+            }
+        }
+        // An indexed selection inherits non-uniformity from its base, but not vice versa.
+        for (auto *selection : tensors.accessChains) {
+            if (tensors.nonUniformDescriptors.count(selection->GetSingleWordInOperand(0))) {
+                changed |= tensors.nonUniformDescriptors.insert(selection->result_id()).second;
+            }
+        }
+    } while (changed);
 }
 
 bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
@@ -262,13 +290,11 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
     for (auto &function : *context.module()) {
         if (!function.WhileEachInst([&](Instruction *inst) {
                 if (inst->opcode() == spv::Op::OpFunctionParameter && tensors.parameterTypeIds.count(inst->type_id())) {
-                    if (!requireUniformDescriptor(*inst)) {
-                        return false;
-                    }
                     for (const auto *decoration :
                          context.get_decoration_mgr()->GetDecorationsFor(inst->result_id(), false)) {
                         const auto kind = static_cast<spv::Decoration>(decoration->GetSingleWordInOperand(1));
-                        if (kind != spv::Decoration::NonReadable && kind != spv::Decoration::NonWritable) {
+                        if (kind != spv::Decoration::NonReadable && kind != spv::Decoration::NonWritable &&
+                            kind != spv::Decoration::NonUniform) {
                             // TODO: Translate tensor memory qualifiers onto element accesses.
                             return reportError("Unsupported TensorARM parameter decoration");
                         }
@@ -285,6 +311,21 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                     }
                     tensors.parameters.push_back(inst);
                 } else if (inst->opcode() == spv::Op::OpFunctionCall) {
+                    auto *callee = context.GetFunction(inst->GetSingleWordInOperand(0));
+                    if (!callee) {
+                        return reportError("Malformed SPIR-V: Undefined TensorARM callee");
+                    }
+                    std::vector<Instruction *> parameters;
+                    callee->ForEachParam([&](Instruction *parameter) { parameters.push_back(parameter); });
+                    for (size_t i = 0; i < parameters.size(); ++i) {
+                        if (tensors.parameterTypeIds.count(parameters[i]->type_id())) {
+                            if (i + 1 >= inst->NumInOperands()) {
+                                return reportError("Malformed SPIR-V: Missing TensorARM function argument");
+                            }
+                            tensors.descriptorAliases.emplace_back(inst->GetSingleWordInOperand(uint32_t(i + 1)),
+                                                                   parameters[i]->result_id());
+                        }
+                    }
                     for (uint32_t i = 1; i < inst->NumInOperands(); ++i) {
                         const auto *argument = definition(inst->GetSingleWordInOperand(i));
                         if (!argument) {
@@ -302,25 +343,13 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                                                          spv::Op::OpInBoundsAccessChain, spv::Op::OpFunctionCall})) {
                         return false;
                     }
-                    if (!requireUniformDescriptor(*inst)) {
-                        return false;
-                    }
-                    for (uint32_t i = 1; i < inst->NumInOperands(); ++i) {
-                        const auto *index = definition(inst->GetSingleWordInOperand(i));
-                        if (!index) {
-                            return false;
-                        }
-                        const auto opcode = index->opcode();
-                        tensors.dynamicIndexing |= opcode != spv::Op::OpConstant && opcode != spv::Op::OpConstantNull &&
-                                                   opcode != spv::Op::OpSpecConstant &&
-                                                   opcode != spv::Op::OpSpecConstantOp;
-                    }
                     tensors.accessChains.push_back(inst);
+                    // With no indices, both IDs name the same pointer; decorations on either apply to both.
+                    if (inst->NumInOperands() == 1) {
+                        tensors.descriptorAliases.emplace_back(inst->GetSingleWordInOperand(0), inst->result_id());
+                    }
                 }
                 if (inst->opcode() == spv::Op::OpLoad && tensors.types.count(inst->type_id()) != 0) {
-                    if (!requireUniformDescriptor(*inst)) {
-                        return false;
-                    }
                     const auto *pointer = definition(inst->GetSingleWordInOperand(0));
                     if (!pointer) {
                         return false;
@@ -340,6 +369,7 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                         return false;
                     }
                     tensors.loads.push_back(inst);
+                    tensors.descriptorAliases.emplace_back(inst->result_id(), pointer->result_id());
                 } else if (isTensorAccess(inst->opcode())) {
                     const auto *tensor = definition(inst->GetSingleWordInOperand(0));
                     if (!tensor) {
@@ -357,6 +387,7 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
             return false;
         }
     }
+    collectNonUniformDescriptors(context, tensors);
     return true;
 }
 
@@ -402,6 +433,7 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
             case spv::Decoration::Binding:
             case spv::Decoration::NonReadable:
             case spv::Decoration::NonWritable:
+            case spv::Decoration::NonUniform:
                 break;
             default:
                 // TODO: Translate tensor memory qualifiers onto element accesses.
@@ -414,8 +446,9 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
             makeInstruction(context, spv::Op::OpVariable, replacementPointerTypeId, replacementVariableId,
                             {{SPV_OPERAND_TYPE_STORAGE_CLASS, {static_cast<uint32_t>(spv::StorageClass::Uniform)}}}));
         // Read/write restrictions apply to tensor data; descriptor metadata is always readable.
-        decorations->CloneDecorations(variable->result_id(), replacementVariableId,
-                                      {spv::Decoration::DescriptorSet, spv::Decoration::Binding});
+        decorations->CloneDecorations(
+            variable->result_id(), replacementVariableId,
+            {spv::Decoration::DescriptorSet, spv::Decoration::Binding, spv::Decoration::NonUniform});
         context.ReplaceAllUsesWithPredicate(variable->result_id(), replacementVariableId,
                                             [](Instruction *use) { return use->opcode() != spv::Op::OpDecorate; });
         context.KillInst(variable);
@@ -425,9 +458,21 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
     for (auto *selection : tensors.accessChains) {
         selection->SetResultType(replacementTypeIds.at(selection->type_id()));
         context.UpdateDefUse(selection);
-    }
-    if (tensors.dynamicIndexing) {
-        context.AddCapability(spv::Capability::UniformBufferArrayDynamicIndexing);
+        if (tensors.nonUniformDescriptors.count(selection->result_id())) {
+            context.AddCapability(spv::Capability::UniformBufferArrayNonUniformIndexing);
+        } else {
+            for (uint32_t i = 1; i < selection->NumInOperands(); ++i) {
+                const auto *index = definition(selection->GetSingleWordInOperand(i));
+                if (!index) {
+                    return false;
+                }
+                const auto opcode = index->opcode();
+                if (opcode != spv::Op::OpConstant && opcode != spv::Op::OpConstantNull &&
+                    opcode != spv::Op::OpSpecConstant && opcode != spv::Op::OpSpecConstantOp) {
+                    context.AddCapability(spv::Capability::UniformBufferArrayDynamicIndexing);
+                }
+            }
+        }
     }
     // Each selected block contains its descriptor metadata at member zero.
     const auto descriptorMember = context.get_constant_mgr()->GetUIntConstId(0);
@@ -447,6 +492,10 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
         }
         const auto descriptorMemberPointer =
             builder.AddAccessChain(state.descriptorPointerType, selectedBlockPointer, {descriptorMember})->result_id();
+        if (tensors.nonUniformDescriptors.count(load->result_id())) {
+            // Uniform-buffer loads require NonUniform on the pointer they consume.
+            decorations->AddDecoration(descriptorMemberPointer, static_cast<uint32_t>(spv::Decoration::NonUniform));
+        }
         load->SetResultType(state.descriptorType);
         load->SetInOperand(0, {descriptorMemberPointer});
         context.UpdateDefUse(load);
@@ -458,7 +507,9 @@ bool TensorLoweringPass::transformFunctions(AccessState &state, const TensorModu
     auto &context = state.context;
     for (auto *parameter : tensors.parameters) {
         // Access restrictions describe tensor data, not the metadata value.
-        context.get_decoration_mgr()->RemoveDecorationsFrom(parameter->result_id());
+        context.get_decoration_mgr()->RemoveDecorationsFrom(parameter->result_id(), [](const Instruction &decoration) {
+            return decoration.GetSingleWordInOperand(1) != static_cast<uint32_t>(spv::Decoration::NonUniform);
+        });
         parameter->SetResultType(state.descriptorType);
         context.UpdateDefUse(parameter);
     }
@@ -486,6 +537,9 @@ bool TensorLoweringPass::transformFunctions(AccessState &state, const TensorModu
         // an array descriptor. No uniform-buffer pointer crosses the call.
         InstructionBuilder builder(&context, call, IRContext::kAnalysisDefUse);
         const auto pointer = builder.AddAccessChain(state.descriptorPointerType, argument, {member})->result_id();
+        if (tensors.nonUniformDescriptors.count(argument)) {
+            context.get_decoration_mgr()->AddDecoration(pointer, static_cast<uint32_t>(spv::Decoration::NonUniform));
+        }
         const auto descriptor = builder.AddLoad(state.descriptorType, pointer)->result_id();
         call->SetInOperand(operand, {descriptor});
         context.UpdateDefUse(call);

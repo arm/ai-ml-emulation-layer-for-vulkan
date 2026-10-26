@@ -39,7 +39,7 @@ std::vector<uint32_t> tensorShader() {
 // chooses its lowering mode.
 class TensorLoweringForVulkan : public testing::Test {
   protected:
-    void ensureDevice() {
+    void ensureDevice(bool enableNonUniformIndexing = false) {
         if (device) {
             return;
         }
@@ -68,6 +68,8 @@ class TensorLoweringForVulkan : public testing::Test {
         // The tensor layer enables the native feature needed for dynamic descriptor indexing.
         dynamicIndexingSupported =
             supported.get<vk::PhysicalDeviceTensorFeaturesARM>().shaderStorageTensorArrayDynamicIndexing;
+        nonUniformIndexingSupported =
+            supported.get<vk::PhysicalDeviceTensorFeaturesARM>().shaderStorageTensorArrayNonUniformIndexing;
         vk::PhysicalDeviceDescriptorIndexingFeatures indexing{};
         indexing.descriptorBindingUniformBufferUpdateAfterBind =
             supported.get<vk::PhysicalDeviceDescriptorIndexingFeatures>().descriptorBindingUniformBufferUpdateAfterBind;
@@ -79,8 +81,9 @@ class TensorLoweringForVulkan : public testing::Test {
         vk::PhysicalDeviceTensorFeaturesARM tensors{};
         tensors.tensors = VK_TRUE;
         tensors.shaderTensorAccess = VK_TRUE;
-        tensors.shaderStorageTensorArrayDynamicIndexing = dynamicIndexingSupported;
-        tensors.descriptorBindingStorageTensorUpdateAfterBind = updateAfterBindSupported;
+        tensors.shaderStorageTensorArrayDynamicIndexing = !enableNonUniformIndexing && dynamicIndexingSupported;
+        tensors.shaderStorageTensorArrayNonUniformIndexing = enableNonUniformIndexing && nonUniformIndexingSupported;
+        tensors.descriptorBindingStorageTensorUpdateAfterBind = !enableNonUniformIndexing && updateAfterBindSupported;
         tensors.pNext = &indexing;
         features.pNext = &tensors;
         device = std::make_shared<utilities::Device>(physical, extensions, &features);
@@ -135,6 +138,7 @@ class TensorLoweringForVulkan : public testing::Test {
     std::shared_ptr<utilities::Device> device;
     bool inlineSupported = false;
     bool dynamicIndexingSupported = false;
+    bool nonUniformIndexingSupported = false;
     bool updateAfterBindSupported = false;
 };
 
@@ -693,6 +697,87 @@ void forward(tensorARM<uint, 2> source, tensorARM<uint, 2> destination,
         expectTensorValues<uint32_t>(*firstOutput, outputShapes[0], {0, 0, 0, 0, 0, 0, 0, 16});
         expectTensorValues<uint32_t>(*secondOutput, outputShapes[1], {0, 0, 0, 0, 0, 0, 0, 0, 6});
     }
+}
+
+TEST_F(TensorLoweringForVulkan, DirectNonUniformIndexingPreservesSelectedDescriptorsAndBounds) {
+    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+    ensureDevice(true);
+    if (!nonUniformIndexingSupported) {
+        GTEST_SKIP() << "Tensor descriptor arrays require non-uniform indexing";
+    }
+    TensorShaderSource source;
+    source.localSize = {32, 1, 1};
+    source.extensions = "#extension GL_EXT_nonuniform_qualifier : require";
+    source.tensors = {{"sources", "uint", "2", 0, 0, "", "2"},
+                      {"destinations", "uint", "2", 0, 1, "", "2"},
+                      {"results", "uint", "2", 0, 2}};
+    source.declarations = R"(
+uint readAt(readonly tensorARM<uint, 2> data, uint y, uint x) {
+    uint value;
+    tensorReadARM(data, uint[](y, x), value);
+    return value;
+}
+void copy(readonly tensorARM<uint, 2> source, writeonly tensorARM<uint, 2> destination,
+          writeonly tensorARM<uint, 2> results, uint row) {
+    uint width = tensorSizeARM(source, 1);
+    tensorWriteARM(destination, uint[](row, tensorSizeARM(destination, 1) - 1), readAt(source, row, width - 1));
+    tensorWriteARM(destination, uint[](row, tensorSizeARM(destination, 1)), 999u);
+    tensorWriteARM(results, uint[](gl_LocalInvocationID.x, 2), readAt(source, row, width));
+}
+void forward(readonly tensorARM<uint, 2> source, writeonly tensorARM<uint, 2> destination,
+          writeonly tensorARM<uint, 2> results, uint row) {
+    copy(source, destination, results, row);
+}
+)";
+    source.body = R"(
+    uint lane = gl_LocalInvocationID.x;
+    uint row = lane / 2;
+    uint source = lane % 2;
+    uint destination = 1 - lane % 2;
+    uint value;
+    tensorReadARM(sources[nonuniformEXT(source)], uint[](row, 0), value);
+    tensorWriteARM(destinations[nonuniformEXT(destination)], uint[](row, 0), value);
+    tensorWriteARM(results, uint[](lane, 0), tensorSizeARM(sources[nonuniformEXT(source)], 1));
+    tensorWriteARM(results, uint[](lane, 1), tensorSizeARM(destinations[nonuniformEXT(destination)], 1));
+    forward(sources[nonuniformEXT(source)], destinations[nonuniformEXT(destination)], results, row);
+)";
+    const auto shader = compileTensorShader(source);
+    const std::array<utilities::Shape, 2> inputShapes{{
+        {vk::Format::eR32Uint, {16, 2}, {32, 8}},
+        {vk::Format::eR32Uint, {16, 3}, {64, 12}},
+    }};
+    const std::array<utilities::Shape, 2> outputShapes{{inputShapes[1], inputShapes[0]}};
+    std::array<std::shared_ptr<utilities::Tensor>, 2> inputs;
+    std::array<std::shared_ptr<utilities::Tensor>, 2> outputs;
+    std::array<std::vector<uint32_t>, 2> expected;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        const size_t width = i + 2;
+        std::vector<uint32_t> values(inputShapes[i].elementCount());
+        for (size_t element = 0; element < values.size(); ++element) {
+            values[element] = uint32_t((100 * (i + 1)) + element);
+        }
+        inputs[i] = makeTestTensor<uint32_t>(device, inputShapes[i], values);
+        outputs[1 - i] = makeTestTensor<uint32_t>(device, outputShapes[1 - i], std::vector<uint32_t>(values.size(), 0));
+        expected[1 - i].resize(values.size());
+        for (size_t row = 0; row < 16; ++row) {
+            expected[1 - i][row * width] = values[row * width];
+            expected[1 - i][(row * width) + width - 1] = values[(row * width) + width - 1];
+        }
+    }
+    const utilities::Shape resultShape{vk::Format::eR32Uint, {32, 3}};
+    auto results = makeTestTensor<uint32_t>(device, resultShape, std::vector<uint32_t>(96, 999));
+    const utilities::TensorComputePipeline::DescriptorMap descriptors{
+        {{0, {inputs[0], inputs[1]}}, {1, {outputs[0], outputs[1]}}, {2, {results}}}};
+    utilities::TensorComputePipeline pipeline(device, descriptors, shader);
+    pipeline.dispatchSubmit(1, 1, 1);
+    for (size_t i = 0; i < outputs.size(); ++i) {
+        expectTensorValues(*outputs[i], outputShapes[i], expected[i]);
+    }
+    std::vector<uint32_t> expectedResults;
+    for (uint32_t lane = 0; lane < 32; ++lane) {
+        expectedResults.insert(expectedResults.end(), {2 + (lane % 2), 2 + (lane % 2), 0});
+    }
+    expectTensorValues(*results, resultShape, expectedResults);
 }
 
 TEST_F(TensorLoweringForVulkan, DirectDescriptorReplacementAfterBinding) {
