@@ -12,10 +12,10 @@
 
 #include "descriptor_binding.hpp"
 #include "memory_aliasing.hpp"
+#include "spirv_tensor_lowering.hpp"
 #include "temporary_shader_modules.hpp"
 #include "tensor_arm.hpp"
 #include "tensor_log.hpp"
-#include "tensor_processor.hpp"
 #include "tensor_view.hpp"
 #include "version.hpp"
 
@@ -46,9 +46,8 @@ class TensorDevice : public Device {
     TensorDevice(const std::shared_ptr<PhysicalDevice> &_physicalDevice, VkDevice _device,
                  PFN_vkGetInstanceProcAddr _gipr, PFN_vkGetDeviceProcAddr _gdpr,
                  const VkAllocationCallbacks *_callbacks)
-        : Device(_physicalDevice, _device, _gipr, _gdpr, _callbacks), loweringMode{getTensorLoweringMode()} {}
+        : Device(_physicalDevice, _device, _gipr, _gdpr, _callbacks) {}
 
-    const TensorLoweringMode loweringMode;
     bool uniformBufferUpdateAfterBindEnabled = false;
     std::map<VkDeviceMemory, VkDeviceSize> allocationSizes;
 
@@ -426,17 +425,15 @@ class TensorLayer : public VulkanLayerImpl {
                                                     const VkAllocationCallbacks *pAllocator,
                                                     VkShaderModule *pShaderModule) {
         auto handle = VulkanLayerImpl::getHandle(device);
-        const auto mode = handle->loweringMode;
-        if (mode == TensorLoweringMode::DirectSpirv &&
-            (pCreateInfo == nullptr || pCreateInfo->pCode == nullptr || pCreateInfo->codeSize == 0 ||
-             pCreateInfo->codeSize % sizeof(uint32_t) != 0)) {
+        if (pCreateInfo == nullptr || pCreateInfo->pCode == nullptr || pCreateInfo->codeSize == 0 ||
+            pCreateInfo->codeSize % sizeof(uint32_t) != 0) {
             tensorLog(Severity::Error) << "Malformed SPIR-V shader module size or code pointer" << std::endl;
             return VK_ERROR_UNKNOWN;
         }
-        if (pCreateInfo != nullptr && pCreateInfo->pCode != nullptr && pCreateInfo->codeSize > 0) {
+        {
             const uint32_t *spirvCode = pCreateInfo->pCode;
             const std::size_t spirvSize = pCreateInfo->codeSize / sizeof(uint32_t);
-            const auto cacheKey = std::make_pair(mode, spirvHash(spirvCode, spirvSize));
+            const auto cacheKey = spirvHash(spirvCode, spirvSize);
             bool hasCacheEntry;
             std::size_t shaderModuleCodeSize = 0;
             const uint32_t *shaderModulepCode = nullptr;
@@ -453,14 +450,19 @@ class TensorLayer : public VulkanLayerImpl {
 
             if (!hasCacheEntry) {
                 std::vector<uint32_t> spirvSource = {spirvCode, spirvCode + spirvSize};
-                const TensorProcessor tensorProcessor(std::move(spirvSource), mode);
-                if (!tensorProcessor.isValidShader()) {
+                bool loweredTensorCompute = false;
+                if (!lowerTensorSpirv(
+                        spirvSource, loweredTensorCompute,
+                        [](spv_message_level_t, const char *, const spv_position_t &position, const char *message) {
+                            tensorLog(Severity::Error)
+                                << "instruction " << position.index << ": " << message << std::endl;
+                        })) {
                     return VK_ERROR_UNKNOWN;
                 }
-                if (tensorProcessor.isTensorComputeShader()) {
+                if (loweredTensorCompute) {
                     scopedMutex l(globalMutex);
                     auto &spirvSourceNew = spirvCache[cacheKey];
-                    spirvSourceNew = tensorProcessor.getNewSpirv();
+                    spirvSourceNew = std::move(spirvSource);
                     shaderModuleCodeSize = spirvSourceNew.size() * sizeof(uint32_t);
                     shaderModulepCode = spirvSourceNew.data();
                 }
@@ -493,7 +495,6 @@ class TensorLayer : public VulkanLayerImpl {
         }
 
         std::vector<VkComputePipelineCreateInfo> createInfosNew;
-        const auto mode = handle->loweringMode;
         TemporaryShaderModules shaderCache(device, pAllocator, handle->loader->vkCreateShaderModule,
                                            handle->loader->vkDestroyShaderModule);
 
@@ -508,7 +509,7 @@ class TensorLayer : public VulkanLayerImpl {
             // Find VkShaderModuleCreateInfo in pNext chain
             const auto *pShaderCreateInfo = findType<VkShaderModuleCreateInfo>(
                 shaderStageCreateInfo.pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-            if (mode == TensorLoweringMode::DirectSpirv && pShaderCreateInfo != nullptr &&
+            if (pShaderCreateInfo != nullptr &&
                 (pShaderCreateInfo->pCode == nullptr || pShaderCreateInfo->codeSize == 0 ||
                  pShaderCreateInfo->codeSize % sizeof(uint32_t) != 0)) {
                 tensorLog(Severity::Error) << "Malformed inline SPIR-V shader module size or code pointer" << std::endl;
@@ -528,11 +529,15 @@ class TensorLayer : public VulkanLayerImpl {
             const uint32_t *spirvCode = pShaderCreateInfo->pCode;
             const std::size_t spirvSize = pShaderCreateInfo->codeSize / sizeof(uint32_t);
             std::vector<uint32_t> spirvSource = {spirvCode, spirvCode + spirvSize};
-            const TensorProcessor tensorProcessor(std::move(spirvSource), mode);
-            if (!tensorProcessor.isValidShader()) {
+            bool loweredTensorCompute = false;
+            if (!lowerTensorSpirv(
+                    spirvSource, loweredTensorCompute,
+                    [](spv_message_level_t, const char *, const spv_position_t &position, const char *message) {
+                        tensorLog(Severity::Error) << "instruction " << position.index << ": " << message << std::endl;
+                    })) {
                 return VK_ERROR_UNKNOWN;
             }
-            if (!tensorProcessor.isTensorComputeShader()) {
+            if (!loweredTensorCompute) {
                 continue;
             }
             // Can't modify pCreateInfos, so we have to make a copy
@@ -544,10 +549,10 @@ class TensorLayer : public VulkanLayerImpl {
             // Replace tensors with buffers in shader
             {
                 scopedMutex l(globalMutex);
-                const auto cacheKey = std::make_pair(mode, spirvHash(spirvCode, spirvSize));
+                const auto cacheKey = spirvHash(spirvCode, spirvSize);
                 auto &spirvSourceNew = spirvCache[cacheKey];
                 if (spirvSourceNew.empty()) {
-                    spirvSourceNew = tensorProcessor.getNewSpirv();
+                    spirvSourceNew = std::move(spirvSource);
                 }
                 shaderModuleCodeSize = spirvSourceNew.size() * sizeof(uint32_t);
                 shaderModulepCode = spirvSourceNew.data();
@@ -937,11 +942,6 @@ class TensorLayer : public VulkanLayerImpl {
                 queryVulkan12Feature.shaderUniformBufferArrayNonUniformIndexing;
             pTensorFeatures->descriptorBindingStorageTensorUpdateAfterBind =
                 queryVulkan12Feature.descriptorBindingUniformBufferUpdateAfterBind;
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-            // The raw tensor data also has a storage-buffer descriptor on this path.
-            pTensorFeatures->descriptorBindingStorageTensorUpdateAfterBind &=
-                queryVulkan12Feature.descriptorBindingStorageBufferUpdateAfterBind;
-#endif
         }
     }
 
@@ -1035,9 +1035,6 @@ class TensorLayer : public VulkanLayerImpl {
                 }
                 if (tensorFeatures.current->descriptorBindingStorageTensorUpdateAfterBind) {
                     value.descriptorBindingUniformBufferUpdateAfterBind = VK_TRUE;
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-                    value.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
-#endif
                 }
             };
             if (findType<VkPhysicalDeviceVulkan12Features>(newCreateInfo.pNext,
@@ -1130,7 +1127,7 @@ class TensorLayer : public VulkanLayerImpl {
         return result;
     }
 
-    static inline std::map<std::pair<TensorLoweringMode, std::size_t>, std::vector<uint32_t>> spirvCache;
+    static inline std::map<std::size_t, std::vector<uint32_t>> spirvCache;
 
     static inline MemoryAliasing memoryAliasing;
     static bool isUniformBufferUpdateAfterBindEnabled(const VkDeviceCreateInfo *createInfo) {

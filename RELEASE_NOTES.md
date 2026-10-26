@@ -33,6 +33,10 @@
 
 ### Tensor Support
 
+- Replaced the tensor layer's SPIRV-Cross/GLSL round trip with direct SPIR-V™
+  lowering using SPIRV-Tools for graph-generated and application shaders.
+  Some previously accepted shader forms remain unsupported; see the
+  [tensor shader lowering limitations](README.md#tensor-shader-lowering).
 - Added gated FP8/E8M0 block-scaled tensor backing with separate plane memory, copies,
   and synchronization for the `VK_ARM_tensors2` API. Plane copies use
   `VkTensorPlaneInfoARM` in `VkCopyTensorInfoARM::pNext` as a prototype
@@ -64,6 +68,8 @@
 
 ### Build, Packaging & Dependencies
 
+- Removed the SPIRV-Cross build dependency, `--spirv-cross-path` build option,
+  and `SPIRV_CROSS_PATH` CMake option.
 - Prefer dependency Vulkan® headers over installed headers on AppleClang so
   draft tensor support is compiled into Darwin builds. Follow the existing
   SPIR-V™ Tools pattern for include ordering while retaining system-header

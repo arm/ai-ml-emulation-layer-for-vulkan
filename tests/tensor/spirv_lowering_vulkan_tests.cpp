@@ -35,8 +35,7 @@ std::vector<uint32_t> tensorShader() {
 }
 
 // Deliberately use only the Tensor layer, to establish that direct application
-// shaders reach it without graph processing. Create the device after each test
-// chooses its lowering mode.
+// shaders reach it without graph processing.
 class TensorLoweringForVulkan : public testing::Test {
   protected:
     void ensureDevice(bool enableNonUniformIndexing = false) {
@@ -182,40 +181,23 @@ class SpecializedTensorPipeline : public utilities::PipelineBase {
     }
 };
 
-TEST_F(TensorLoweringForVulkan, DefaultCreatesTensorModule) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", std::nullopt);
-    EXPECT_EQ(createModule(tensorShader()), VK_SUCCESS);
-}
+TEST_F(TensorLoweringForVulkan, CreatesScalarTensorModule) { EXPECT_EQ(createModule(tensorShader()), VK_SUCCESS); }
 
-TEST_F(TensorLoweringForVulkan, ZeroCreatesTensorPipeline) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "0");
-    EXPECT_EQ(createPipeline(tensorShader(), false), VK_SUCCESS);
-}
-
-TEST_F(TensorLoweringForVulkan, DirectCreatesScalarTensorModule) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
-    EXPECT_EQ(createModule(tensorShader()), VK_SUCCESS);
-}
-
-TEST_F(TensorLoweringForVulkan, DirectPreservesNonTensorModule) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, PreservesNonTensorModule) {
     const auto shader = compileGlsl("#version 460\nlayout(local_size_x = 1) in; void main() {}\n");
     EXPECT_EQ(createModule(shader), VK_SUCCESS);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectRejectsMalformedModule) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, RejectsMalformedModule) {
     EXPECT_EQ(createModule({0, 0, 0, 0, 0}), VK_ERROR_UNKNOWN);
     EXPECT_EQ(createModule({}), VK_ERROR_UNKNOWN);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectCreatesScalarTensorPipeline) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, CreatesScalarTensorPipeline) {
     EXPECT_EQ(createPipeline(tensorShader(), false), VK_SUCCESS);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectRejectsUnsupportedInlineTensorPipeline) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, RejectsUnsupportedInlineTensorPipeline) {
     ensureDevice();
     if (!inlineSupported) {
         GTEST_SKIP() << "Inline shader modules require maintenance5";
@@ -230,8 +212,7 @@ TEST_F(TensorLoweringForVulkan, DirectRejectsUnsupportedInlineTensorPipeline) {
     EXPECT_EQ(createPipeline(shader), VK_ERROR_UNKNOWN);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectPreservesNonTensorInlinePipeline) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, PreservesNonTensorInlinePipeline) {
     ensureDevice();
     if (!inlineSupported) {
         GTEST_SKIP() << "Inline shader modules require maintenance5";
@@ -240,8 +221,7 @@ TEST_F(TensorLoweringForVulkan, DirectPreservesNonTensorInlinePipeline) {
     EXPECT_EQ(createPipeline(shader), VK_SUCCESS);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectRejectsMalformedInlineModule) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, RejectsMalformedInlineModule) {
     ensureDevice();
     if (!inlineSupported) {
         GTEST_SKIP() << "Inline shader modules require maintenance5";
@@ -250,8 +230,7 @@ TEST_F(TensorLoweringForVulkan, DirectRejectsMalformedInlineModule) {
     EXPECT_EQ(createPipeline({}), VK_ERROR_UNKNOWN);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectScalarBoundsAndRuntimeMetadata) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ScalarBoundsAndRuntimeMetadata) {
     ensureDevice();
     TensorShaderSource source;
     source.tensors = {
@@ -310,11 +289,10 @@ TEST_F(TensorLoweringForVulkan, DirectScalarBoundsAndRuntimeMetadata) {
     }
 }
 
-class TensorRuntimeBoundsForVulkan : public TensorLoweringForVulkan, public testing::WithParamInterface<const char *> {
+class TensorRuntimeBoundsForVulkan : public TensorLoweringForVulkan {
   protected:
     void checkReads(const Shape &shape, const std::vector<std::pair<std::vector<uint32_t>, uint32_t>> &cases,
                     bool specialised = false) {
-        const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", GetParam());
         ensureDevice();
         const auto rank = shape.getDimensions().size();
         std::string readCoordinates;
@@ -392,12 +370,12 @@ class TensorRuntimeBoundsForVulkan : public TensorLoweringForVulkan, public test
     }
 };
 
-TEST_P(TensorRuntimeBoundsForVulkan, RankOne) {
+TEST_F(TensorRuntimeBoundsForVulkan, RankOne) {
     checkReads(Shape{vk::Format::eR32Uint, {3}},
                {{{0}, 100}, {{2}, 102}, {{3}, 0}, {{std::numeric_limits<uint32_t>::max()}, 0}});
 }
 
-TEST_P(TensorRuntimeBoundsForVulkan, RankTwoWithPaddedRows) {
+TEST_F(TensorRuntimeBoundsForVulkan, RankTwoWithPaddedRows) {
     const auto invalid = std::numeric_limits<uint32_t>::max();
     checkReads(Shape{vk::Format::eR32Uint, {2, 3}, {32, 4}}, {{{0, 0}, 100},
                                                               {{1, 2}, 105},
@@ -410,7 +388,7 @@ TEST_P(TensorRuntimeBoundsForVulkan, RankTwoWithPaddedRows) {
                                                               {{invalid, invalid}, 0}});
 }
 
-TEST_P(TensorRuntimeBoundsForVulkan, SpecializedRanks) {
+TEST_F(TensorRuntimeBoundsForVulkan, SpecializedRanks) {
     const auto invalid = std::numeric_limits<uint32_t>::max();
     for (uint32_t rank = 1; rank <= 6; ++rank) {
         SCOPED_TRACE(rank);
@@ -430,13 +408,7 @@ TEST_P(TensorRuntimeBoundsForVulkan, SpecializedRanks) {
     }
 }
 
-INSTANTIATE_TEST_SUITE_P(LoweringModes, TensorRuntimeBoundsForVulkan, testing::Values("0", "1"),
-                         [](const testing::TestParamInfo<const char *> &info) {
-                             return std::string(info.param) == "0" ? "GlslToSpirv" : "DirectSpirv";
-                         });
-
-TEST_F(TensorLoweringForVulkan, DirectReusesPipelineWithMixedBufferAndTensorDescriptors) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ReusesPipelineWithMixedBufferAndTensorDescriptors) {
     ensureDevice();
     TensorShaderSource source;
     source.tensors = {{"source", "uint", "2", 0, 0, "readonly"}, {"destination", "uint", "2", 0, 1, "writeonly"}};
@@ -541,8 +513,7 @@ layout(set = 0, binding = 2, std430) buffer Results {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectDescriptorArraysAndPartialUpdates) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, DescriptorArraysAndPartialUpdates) {
     ensureDevice();
     if (!dynamicIndexingSupported) {
         GTEST_SKIP() << "Tensor descriptor arrays require dynamic indexing";
@@ -625,8 +596,7 @@ TEST_F(TensorLoweringForVulkan, DirectDescriptorArraysAndPartialUpdates) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectTensorArgumentsPreserveSelectedDescriptorsAndBounds) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, TensorArgumentsPreserveSelectedDescriptorsAndBounds) {
     ensureDevice();
     if (!dynamicIndexingSupported) {
         GTEST_SKIP() << "Tensor descriptor arrays require dynamic indexing";
@@ -699,8 +669,7 @@ void forward(tensorARM<uint, 2> source, tensorARM<uint, 2> destination,
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectNonUniformIndexingPreservesSelectedDescriptorsAndBounds) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, NonUniformIndexingPreservesSelectedDescriptorsAndBounds) {
     ensureDevice(true);
     if (!nonUniformIndexingSupported) {
         GTEST_SKIP() << "Tensor descriptor arrays require non-uniform indexing";
@@ -780,8 +749,7 @@ void forward(readonly tensorARM<uint, 2> source, writeonly tensorARM<uint, 2> de
     expectTensorValues(*results, resultShape, expectedResults);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectDescriptorReplacementAfterBinding) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, DescriptorReplacementAfterBinding) {
     ensureDevice();
     if (!updateAfterBindSupported) {
         GTEST_SKIP() << "Tensor descriptor replacement requires tensor and uniform-buffer update-after-bind support";
@@ -843,8 +811,7 @@ TEST_F(TensorLoweringForVulkan, DirectDescriptorReplacementAfterBinding) {
     expectTensorValues<uint32_t>(*output, {vk::Format::eR32Uint, {2}}, {5, 35});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectSpecializedRanksAndInt64Storage) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, SpecializedRanksAndInt64Storage) {
     ensureDevice();
     TensorShaderSource source;
     source.tensors = {{"source", "uint64_t", "INPUT_RANK", 0, 0},
@@ -921,8 +888,7 @@ const uint OUTPUT_RANK = OUTPUT_BASE + 1;
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectBooleanStorageBoundsAndSpecializedRanks) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, BooleanStorageBoundsAndSpecializedRanks) {
     ensureDevice();
     TensorShaderSource source;
     source.tensors = {{"source", "bool", "INPUT_RANK", 0, 0},
@@ -1016,8 +982,7 @@ layout(constant_id = 1) const uint OUTPUT_RANK = 1;
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectSelectBroadcastsIndependentDescriptors) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, SelectBroadcastsIndependentDescriptors) {
     ensureDevice();
     const auto &[words, size] = compute::precompiledSpirvModules.at("select_float");
     const std::vector<uint32_t> shader(words, words + size);
@@ -1071,8 +1036,7 @@ TEST_F(TensorLoweringForVulkan, DirectSelectBroadcastsIndependentDescriptors) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectBroadcastArithmeticAndRounding) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, BroadcastArithmeticAndRounding) {
     ensureDevice();
     auto left = makeTestTensor<int32_t>(device, Shape{vk::Format::eR32Uint, {2, 1}, {20, 4}}, {-7, 7});
     auto right = makeTestTensor<int32_t>(device, Shape{vk::Format::eR32Uint, {1, 3}, {40, 8}}, {0, 1, 2});
@@ -1106,8 +1070,7 @@ TEST_F(TensorLoweringForVulkan, DirectBroadcastArithmeticAndRounding) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectRescaleScalarAndPerChannelParameters) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, RescaleScalarAndPerChannelParameters) {
     ensureDevice();
     auto input = makeTestTensor<int32_t>(device, Shape{vk::Format::eR32Uint, {2, 3}, {32, 8}}, {-2, 5, 4, 8, 1, 2});
     const Shape outputShape{vk::Format::eR8Uint, {2, 3}, {12, 2}};
@@ -1146,8 +1109,7 @@ TEST_F(TensorLoweringForVulkan, DirectRescaleScalarAndPerChannelParameters) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectPadUsesFlatParametersOnMultipleAxes) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, PadUsesFlatParametersOnMultipleAxes) {
     ensureDevice();
     auto input = makeTestTensor<uint32_t>(device, Shape{vk::Format::eR32Uint, {2, 3}, {40, 8}}, {1, 2, 3, 4, 5, 6});
     // Flat rank-1 tensor: before/after pairs for each input axis.
@@ -1166,8 +1128,7 @@ TEST_F(TensorLoweringForVulkan, DirectPadUsesFlatParametersOnMultipleAxes) {
                                                         99, 99, 4,  5,  6,  99, 99, 99, 99, 99, 99, 99});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectTableReadsGlobalTensorFromHelper) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, TableReadsGlobalTensorFromHelper) {
     ensureDevice();
     auto input =
         makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {2, 3}, {12, 2}}, {-128, -127, -1, 0, 126, 127});
@@ -1186,8 +1147,7 @@ TEST_F(TensorLoweringForVulkan, DirectTableReadsGlobalTensorFromHelper) {
     expectTensorValues<int8_t>(*output, outputShape, {127, 126, 0, -1, -127, -128});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectReductionRestoresCoordinatesAfterLoopExits) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ReductionRestoresCoordinatesAfterLoopExits) {
     ensureDevice();
     const float nan = std::numeric_limits<float>::quiet_NaN();
     auto input = makeTestTensor<float>(device, Shape{vk::Format::eR32Sfloat, {2, 3, 2}, {80, 24, 8}},
@@ -1211,8 +1171,7 @@ TEST_F(TensorLoweringForVulkan, DirectReductionRestoresCoordinatesAfterLoopExits
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectArgmaxUsesDifferentInputAndOutputRanks) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ArgmaxUsesDifferentInputAndOutputRanks) {
     ensureDevice();
     const float nan = std::numeric_limits<float>::quiet_NaN();
     auto input = makeTestTensor<float>(device, Shape{vk::Format::eR32Sfloat, {2, 3, 2}, {80, 24, 8}},
@@ -1232,8 +1191,7 @@ TEST_F(TensorLoweringForVulkan, DirectArgmaxUsesDifferentInputAndOutputRanks) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectArrayBoundsStridesAndSpecializedRanks) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ArrayBoundsStridesAndSpecializedRanks) {
     ensureDevice();
     for (const uint32_t length : {1u, 2u, 3u, 4u}) {
         for (const bool specialized : {false, true}) {
@@ -1324,8 +1282,7 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectMaximumArrayAccess) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, MaximumArrayAccess) {
     ensureDevice();
     const auto properties = (&(*device->getPhysicalDevice()))
                                 .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceTensorPropertiesARM>();
@@ -1361,8 +1318,7 @@ TEST_F(TensorLoweringForVulkan, DirectMaximumArrayAccess) {
     expectTensorValues(*input, inputShape, values);
 }
 
-TEST_F(TensorLoweringForVulkan, DirectExplicitBoundsValuesAcrossTypes) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ExplicitBoundsValuesAcrossTypes) {
     ensureDevice();
     const auto run = [&](const std::string &elementType, vk::Format format, const auto &inputValues,
                          auto firstBoundsValue, auto secondBoundsValue) {
@@ -1428,8 +1384,7 @@ TEST_F(TensorLoweringForVulkan, DirectExplicitBoundsValuesAcrossTypes) {
     run("bool", vk::Format::eR8Uint, std::vector<uint8_t>{0, 1, 255, 0, 128, 1}, uint8_t{1}, uint8_t{0});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectMatmulArrayLhsScalarRhsAndTail) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, MatmulArrayLhsScalarRhsAndTail) {
     ensureDevice();
     auto left = makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {1, 2, 5}, {128, 40, 3}},
                                        {1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
@@ -1444,8 +1399,7 @@ TEST_F(TensorLoweringForVulkan, DirectMatmulArrayLhsScalarRhsAndTail) {
     expectTensorValues<int32_t>(*output, outputShape, {80, 90, 100, 205, 240, 275});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectConv2DArrayChannelTailsAndBiasForms) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, Conv2DArrayChannelTailsAndBiasForms) {
     ensureDevice();
     auto input =
         makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {1, 1, 1, 5}, {64, 32, 16, 2}}, {1, 2, 3, 4, 5});
@@ -1473,8 +1427,7 @@ TEST_F(TensorLoweringForVulkan, DirectConv2DArrayChannelTailsAndBiasForms) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectTableInterpolatesTwoElementReads) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, TableInterpolatesTwoElementReads) {
     ensureDevice();
     auto input = makeTestTensor<int16_t>(device, Shape{vk::Format::eR16Uint, {2, 3}, {32, 4}},
                                          {-32768, -32767, -1, 0, 32640, 32767});
@@ -1493,8 +1446,7 @@ TEST_F(TensorLoweringForVulkan, DirectTableInterpolatesTwoElementReads) {
     expectTensorValues<int32_t>(*output, outputShape, {-32768, -32767, -1, 0, 32640, 32767});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectDepthwiseConvolutionDilationAndChannelMultiplier) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, DepthwiseConvolutionDilationAndChannelMultiplier) {
     ensureDevice();
     using utilities::Shape;
     auto input = makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {1, 3, 3, 2}, {256, 80, 20, 3}},
@@ -1514,8 +1466,7 @@ TEST_F(TensorLoweringForVulkan, DirectDepthwiseConvolutionDilationAndChannelMult
                                 {6, 12, -47, 54, 11, 22, -97, 104, 11, 22, -97, 104, 21, 42, -197, 204});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectConv3DFiveDimensionalStridesAndPaddedKernel) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, Conv3DFiveDimensionalStridesAndPaddedKernel) {
     ensureDevice();
     using utilities::Shape;
     auto input = makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {1, 2, 2, 2, 2}, {256, 128, 48, 16, 3}},
@@ -1537,8 +1488,7 @@ TEST_F(TensorLoweringForVulkan, DirectConv3DFiveDimensionalStridesAndPaddedKerne
                                 {12, 21, 20, 22, 26, 22, 54, 24, 38, 22, 78, 24, 90, 24, 194, 28});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectTransposeConvolutionStrideAndScalarBias) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, TransposeConvolutionStrideAndScalarBias) {
     ensureDevice();
     using utilities::Shape;
     auto input = makeTestTensor<int8_t>(device, Shape{vk::Format::eR8Uint, {1, 2, 2, 1}, {64, 24, 8, 2}}, {1, 2, 3, 4});
@@ -1559,8 +1509,7 @@ TEST_F(TensorLoweringForVulkan, DirectTransposeConvolutionStrideAndScalarBias) {
                                 {11, 3, 13, 1, 15, -1, 13, 1, 11, 3, 15, -1, 19, -5, 19, -5, 23, -9});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectAveragePoolPaddingCountsAndSignedRounding) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, AveragePoolPaddingCountsAndSignedRounding) {
     ensureDevice();
     using utilities::Shape;
     auto input =
@@ -1576,8 +1525,7 @@ TEST_F(TensorLoweringForVulkan, DirectAveragePoolPaddingCountsAndSignedRounding)
     expectTensorValues<int8_t>(*output, outputShape, {-3, -2, 0, 0, 1, 3, 3, 5, 6});
 }
 
-TEST_F(TensorLoweringForVulkan, DirectMaxPoolNaNContinueAndEarlyWrite) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, MaxPoolNaNContinueAndEarlyWrite) {
     ensureDevice();
     using utilities::Shape;
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -1600,8 +1548,7 @@ TEST_F(TensorLoweringForVulkan, DirectMaxPoolNaNContinueAndEarlyWrite) {
     }
 }
 
-TEST_F(TensorLoweringForVulkan, DirectResizeInterpolationBordersAndLargeValues) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+TEST_F(TensorLoweringForVulkan, ResizeInterpolationBordersAndLargeValues) {
     ensureDevice();
     using utilities::Shape;
     const float large = std::numeric_limits<float>::max();

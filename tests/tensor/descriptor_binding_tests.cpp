@@ -43,7 +43,7 @@ TEST(TensorDescriptors, NonTensorBindingFlagsAreNotDuplicated) {
     EXPECT_EQ(substitutedFlags, flags);
 }
 
-TEST(TensorDescriptors, TensorBindingFlagsFollowAppendedBufferAlias) { // cppcheck-suppress syntaxError
+TEST(TensorDescriptors, TensorBindingFlagsMatchUniformBufferSupport) { // cppcheck-suppress syntaxError
     const std::vector<VkDescriptorSetLayoutBinding> bindings{
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_TENSOR_ARM, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -65,15 +65,8 @@ TEST(TensorDescriptors, TensorBindingFlagsFollowAppendedBufferAlias) { // cppche
         static_cast<uint32_t>(bindings.size()), bindings.data(), bindingInfo, false);
     const auto expectedTensorFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
 
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-    ASSERT_EQ(substitutedBindings.size(), 3u);
-    ASSERT_EQ(substitutedFlags.size(), 3u);
-    EXPECT_EQ(substitutedBindings.back().descriptorType, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    EXPECT_EQ(substitutedFlags.back(), expectedTensorFlags);
-#else
     ASSERT_EQ(substitutedBindings.size(), 2u);
     ASSERT_EQ(substitutedFlags.size(), 2u);
-#endif
     EXPECT_EQ(substitutedFlags[0], flags[0]);
     EXPECT_EQ(substitutedFlags[1], expectedTensorFlags);
     EXPECT_EQ(flags[1], VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);

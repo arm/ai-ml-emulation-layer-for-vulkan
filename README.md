@@ -106,7 +106,6 @@ The following dependencies are also needed:
 - [glslang](https://github.com/KhronosGroup/glslang).
 - [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers).
 - [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools).
-- [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross).
 - [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers).
 - [GoogleTest and GoogleMock](https://github.com/google/googletest). Required when building unit tests.
   Set `GTEST_PATH` to the googletest source tree with `BUILD_GMOCK=ON`, or
@@ -343,7 +342,6 @@ cmake -B build \
    -DCMAKE_TOOLCHAIN_FILE=${NDK}/build/cmake/android.toolchain.cmake \
    -DANDROID_ABI=arm64-v8a                                           \
    -DGLSLANG_PATH=${REPO}/dependencies/glslang                       \
-   -DSPIRV_CROSS_PATH=${REPO}/dependencies/SPIRV-Cross               \
    -DSPIRV_HEADERS_PATH=${REPO}/dependencies/SPIRV-Headers           \
    -DSPIRV_TOOLS_PATH=${REPO}/dependencies/SPIRV-Tools               \
    -DVULKAN_HEADERS_PATH=${REPO}/dependencies/Vulkan-Headers
@@ -484,7 +482,6 @@ following under `<repo_root>/sw/emulation-layer/`:
 cmake -B build \
    -DCMAKE_TOOLCHAIN_FILE=${REPO}/sw/emulation-layer/cmake/toolchain/linux-aarch64-gcc.cmake \
    -DGLSLANG_PATH=${REPO}/dependencies/glslang \
-   -DSPIRV_CROSS_PATH=${REPO}/dependencies/SPIRV-Cross \
    -DSPIRV_HEADERS_PATH=${REPO}/dependencies/SPIRV-Headers \
    -DSPIRV_TOOLS_PATH=${REPO}/dependencies/SPIRV-Tools \
    -DVULKAN_HEADERS_PATH=${REPO}/dependencies/Vulkan-Headers \
@@ -632,6 +629,42 @@ input.
   If this feature is not available, add the `--use-float-as-double` flag to
   the build script command to use 32-bit `float` instead of `double`.
   This behavior is automatically enabled on Darwin and Android™.
+
+### Tensor shader lowering
+
+The tensor layer translates TensorARM shader instructions into buffer accesses
+that the underlying Vulkan® driver can execute. Previously, SPIRV-Cross generated
+GLSL implementing those accesses, and glslang compiled that GLSL back to SPIR-V™.
+The layer now uses a SPIRV-Tools pass to rewrite the SPIR-V™ directly, for both
+graph-generated shaders and shaders supplied by applications.
+
+The SPIRV-Cross/GLSL lowering implementation, its SPIRV-Cross build dependency,
+and the experimental switch between the two methods have been removed. Direct
+SPIR-V™ lowering is now the only tensor lowering path; unsupported shaders do
+not fall back to the previous implementation.
+
+Direct SPIR-V™ lowering does not yet support the following TensorARM constructs:
+
+- Specialization constants or expressions selecting the dimension queried by
+  `OpTensorQuerySizeARM`.
+- Specialization constants or expressions controlling the number of elements
+  read or written by one array-valued tensor access.
+- Functions returning tensor values or pointers to tensors.
+- `OpCopyObject` applied to tensor values or pointers to tensors.
+- Tensor memory qualifiers such as `Coherent` and `Volatile` on variables or
+  function parameters.
+- The `MakeElementAvailableARM`, `MakeElementVisibleARM`, and
+  `NonPrivateElementARM` tensor access operands.
+
+Shaders using these constructs are rejected with a diagnostic and
+`VK_ERROR_UNKNOWN` during shader-module creation or pipeline creation with an
+inline shader module. Specialization-controlled tensor ranks and tensor
+descriptor-array lengths are supported.
+
+Some of these constructs were accepted by the previous SPIRV-Cross/GLSL
+lowering, so this migration does not preserve every previously supported shader
+form. Passing the reviewed Vulkan tensor CTS cases does not establish support
+for these additional constructs.
 
 ### Darwin driver limitations
 

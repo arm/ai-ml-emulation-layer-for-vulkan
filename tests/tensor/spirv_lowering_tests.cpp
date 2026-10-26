@@ -7,17 +7,16 @@
 #include "mlel/utils.hpp"
 #include "shaders/precompiled_shaders.hpp"
 #include "spirv_tensor_lowering.hpp"
-#include "tensor_processor.hpp"
 #include "test_utils.hpp"
 
 #include <gtest/gtest.h>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv-tools/optimizer.hpp>
+#include <spirv/unified1/spirv.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <map>
-#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1451,67 +1450,7 @@ TEST(TensorSpirvLowering, RejectsMalformedBinaries) {
         EXPECT_TRUE(output.empty());
         EXPECT_FALSE(diagnostic.empty());
         EXPECT_EQ(diagnostic.find("Unsupported TensorARM"), std::string::npos);
-        const TensorProcessor processor(input, TensorLoweringMode::DirectSpirv);
-        EXPECT_FALSE(processor.isValidShader());
-        EXPECT_TRUE(processor.getNewSpirv().empty());
     }
-}
-
-TEST(TensorSpirvLowering, DirectProcessorPreservesNonTensorShader) {
-    const auto input = assemble(plainShader);
-    const TensorProcessor processor(input, TensorLoweringMode::DirectSpirv);
-    EXPECT_TRUE(processor.isValidShader());
-    EXPECT_FALSE(processor.isTensorComputeShader());
-    EXPECT_EQ(processor.getNewSpirv(), input);
-}
-
-// Environment-switch tests run in separate desktop processes to isolate their
-// environment changes from other runtime tests.
-TEST(TensorLoweringMode, UnsetUsesGlslToSpirv) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", std::nullopt);
-    EXPECT_EQ(getTensorLoweringMode(), TensorLoweringMode::GlslToSpirv);
-    const auto input = tensorShader();
-    const TensorProcessor processor(input);
-    ASSERT_TRUE(processor.isValidShader());
-    ASSERT_TRUE(processor.isTensorComputeShader());
-    const auto output = processor.getNewSpirv();
-    EXPECT_NE(output, input);
-    EXPECT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(output));
-    auto directOutput = output;
-    bool loweredTensorCompute = true;
-    EXPECT_TRUE(lowerTensorSpirv(directOutput, loweredTensorCompute, {}));
-    EXPECT_FALSE(loweredTensorCompute);
-    EXPECT_EQ(directOutput, output);
-}
-
-TEST(TensorLoweringMode, ZeroUsesGlslToSpirv) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "0");
-    EXPECT_EQ(getTensorLoweringMode(), TensorLoweringMode::GlslToSpirv);
-    const TensorProcessor processor(
-        tensorShader("%value = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %one"));
-    ASSERT_TRUE(processor.isValidShader());
-    EXPECT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(processor.getNewSpirv()));
-}
-
-TEST(TensorLoweringMode, OneUsesDirectLowering) {
-    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
-    EXPECT_EQ(getTensorLoweringMode(), TensorLoweringMode::DirectSpirv);
-    const TensorProcessor supported(tensorShader());
-    ASSERT_TRUE(supported.isValidShader());
-    EXPECT_TRUE(supported.isTensorComputeShader());
-    auto spirv = supported.getNewSpirv();
-    bool loweredTensorCompute = true;
-    EXPECT_TRUE(lowerTensorSpirv(spirv, loweredTensorCompute, {}));
-    EXPECT_FALSE(loweredTensorCompute);
-    EXPECT_EQ(spirv, supported.getNewSpirv());
-    const TensorProcessor processor(
-        tensorShader("%value = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %one"));
-    ASSERT_TRUE(processor.isValidShader());
-    auto processed = processor.getNewSpirv();
-    loweredTensorCompute = true;
-    EXPECT_TRUE(lowerTensorSpirv(processed, loweredTensorCompute, {}));
-    EXPECT_FALSE(loweredTensorCompute);
-    EXPECT_EQ(processed, processor.getNewSpirv());
 }
 
 } // namespace
