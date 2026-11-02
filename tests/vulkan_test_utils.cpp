@@ -125,6 +125,9 @@ std::shared_ptr<Device> createDevice() {
     // Create the features2 wrapper
     vk::PhysicalDeviceFeatures2 features2 = {};
     features2.setFeatures(baseFeatures);
+    vk::PhysicalDeviceTensorFeaturesARM tensorFeatures{};
+    tensorFeatures.setTensors(true).setTensorNonPacked(true).setShaderTensorAccess(true);
+    features2.setPNext(&tensorFeatures);
 
     auto context = std::make_shared<vk::raii::Context>();
     auto instance = std::make_shared<Instance>(context, layers);
