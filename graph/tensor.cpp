@@ -269,6 +269,22 @@ VkTensorViewARM TensorDescriptor::createTensorViewARM(const VkTensorARM tensor, 
     return tensorView;
 }
 
+bool isBlockScaled(const TensorDescriptor &tensor) {
+    const auto &scaling = tensor.getBlockScaling();
+    if (!scaling) {
+        return false;
+    }
+#ifdef VK_ARM_tensors2
+    if (scaling->scaleFormat != VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM ||
+        scaling->blockShape != std::vector<uint32_t>{32}) {
+        throw std::invalid_argument("Block scaling requires E8M0 scales and [32] blocks");
+    }
+    return true;
+#else
+    throw std::invalid_argument("Block scaling requires VK_ARM_tensors2 headers");
+#endif
+}
+
 Log &operator<<(Log &os, const Tensor &tensor) {
     return os << "tensorARM=" << tensor.getVkTensorARM() << ' ' << *tensor.getTensorDescriptor();
 }

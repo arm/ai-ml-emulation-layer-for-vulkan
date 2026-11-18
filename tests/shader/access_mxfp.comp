@@ -1,0 +1,40 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+layout(local_size_x = %warpX%) in;
+layout(constant_id = 0) const uint RANK = RANK_MAX;
+#if %scaled%
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { MxDescriptor outputMx; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
+#define INPUT_VALUES inputMx.values
+#else
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { TensorPlane outputPlane; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { TensorPlane inputPlane; };
+#define INPUT_VALUES inputPlane
+#endif
+layout(set = 2, binding = 0, std140) uniform DecodedDescriptor { TensorPlane decodedPlane; };
+
+void main() {
+    uint64_t remaining = uint64_t(gl_GlobalInvocationID.x);
+    uint index[6] = uint[](0u, 0u, 0u, 0u, 0u, 0u);
+    for (int axis = int(RANK) - 1; axis >= 0; --axis) {
+        uint64_t dimension = uint64_t(INPUT_VALUES.dimensions[axis]);
+        index[axis] = uint(remaining % dimension);
+        remaining /= dimension;
+    }
+    if (remaining != uint64_t(0)) {
+        return;
+    }
+    float value;
+#if %scaled%
+    copy_mxfp8(inputMx, outputMx, index, RANK);
+    value = read_mxfp8(inputMx, index, RANK, %in_t_type%);
+#else
+    uint8_t raw = read_plane_byte(inputPlane, index, RANK);
+    write_plane_byte(outputPlane, index, RANK, raw);
+    value = decode_mxfp8(raw, uint8_t(127), %in_t_type%);
+#endif
+    write_plane_float(decodedPlane, index, RANK, value);
+}

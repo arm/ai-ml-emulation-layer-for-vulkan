@@ -1,0 +1,111 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_8bit_storage : require
+
+struct TensorPlane {
+    uint64_t address;
+    int64_t dimensions[6];
+    int64_t strides[6];
+};
+
+struct MxDescriptor {
+    TensorPlane values;
+    TensorPlane scales;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 1) buffer TensorByte {
+    uint8_t value;
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer TensorFloat {
+    float value;
+};
+
+bool tensor_plane_offset(TensorPlane plane, uint index[6], uint rank, out uint64_t offset) {
+    offset = uint64_t(0);
+    for (uint axis = 0u; axis < rank; ++axis) {
+        if (int64_t(index[axis]) >= plane.dimensions[axis]) {
+            return false;
+        }
+        offset += uint64_t(index[axis]) * uint64_t(plane.strides[axis]);
+    }
+    return true;
+}
+
+uint8_t read_plane_byte(TensorPlane plane, uint index[6], uint rank) {
+    uint64_t offset;
+    return tensor_plane_offset(plane, index, rank, offset)
+        ? TensorByte(plane.address + offset).value : uint8_t(0);
+}
+
+void write_plane_byte(TensorPlane plane, uint index[6], uint rank, uint8_t value) {
+    uint64_t offset;
+    if (tensor_plane_offset(plane, index, rank, offset)) {
+        TensorByte(plane.address + offset).value = value;
+    }
+}
+
+void write_plane_float(TensorPlane plane, uint index[6], uint rank, float value) {
+    uint64_t offset;
+    if (tensor_plane_offset(plane, index, rank, offset)) {
+        TensorFloat(plane.address + offset).value = value;
+    }
+}
+
+float decode_mxfp8(uint8_t raw, uint8_t scale, uint typeTag) {
+    uint bits = uint(raw);
+    uint sign = (bits & 0x80u) << 24;
+    uint fractionBits = typeTag == TYPE_FLOAT8_E4M3 ? 3u : 2u;
+    uint fractionMask = (1u << fractionBits) - 1u;
+    uint exponent = (bits & 0x7fu) >> fractionBits;
+    uint fraction = bits & fractionMask;
+    if (scale == uint8_t(255) ||
+        (typeTag == TYPE_FLOAT8_E4M3 && exponent == 15u && fraction == 7u) ||
+        (typeTag == TYPE_FLOAT8_E5M2 && exponent == 31u && fraction != 0u)) {
+        return uintBitsToFloat(0x7fc00000u);
+    }
+    if (typeTag == TYPE_FLOAT8_E5M2 && exponent == 31u) {
+        return uintBitsToFloat(sign | 0x7f800000u);
+    }
+    if (exponent == 0u && fraction == 0u) {
+        return uintBitsToFloat(sign);
+    }
+    int bias = typeTag == TYPE_FLOAT8_E4M3 ? 7 : 15;
+    int power;
+    uint significand;
+    if (exponent == 0u) {
+        int leading = findMSB(fraction);
+        power = 1 - bias - int(fractionBits) + leading;
+        significand = fraction << uint(23 - leading);
+    } else {
+        power = int(exponent) - bias;
+        significand = (1u << 23) | (fraction << (23u - fractionBits));
+    }
+    power += int(scale) - 127;
+    if (power > 127) {
+        return uintBitsToFloat(sign | 0x7f800000u);
+    }
+    uint magnitude = power < -126 ? significand >> uint(-126 - power)
+                                 : (uint(power + 127) << 23) | (significand & 0x7fffffu);
+    return uintBitsToFloat(sign | magnitude);
+}
+
+float read_mxfp8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) {
+    uint scaleIndex[6] = index;
+    scaleIndex[rank - 1u] /= 32u;
+    return decode_mxfp8(read_plane_byte(descriptor.values, index, rank),
+                        read_plane_byte(descriptor.scales, scaleIndex, rank), typeTag);
+}
+
+void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint index[6], uint rank) {
+    write_plane_byte(dst.values, index, rank, read_plane_byte(src.values, index, rank));
+    // Only first value in a values block writes a scale
+    if (index[rank - 1u] % 32u == 0u) {
+        uint scaleIndex[6] = index;
+        scaleIndex[rank - 1u] /= 32u;
+        write_plane_byte(dst.scales, scaleIndex, rank, read_plane_byte(src.scales, scaleIndex, rank));
+    }
+}
