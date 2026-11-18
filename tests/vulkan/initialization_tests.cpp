@@ -344,6 +344,12 @@ TEST(MLEmulationLayerForVulkan, CheckTensorFeature) {
               features.get<vk::PhysicalDeviceFeatures2>().features.shaderUniformBufferArrayDynamicIndexing);
     EXPECT_EQ(tensorFeature.shaderStorageTensorArrayNonUniformIndexing,
               features.get<vk::PhysicalDeviceVulkan12Features>().shaderUniformBufferArrayNonUniformIndexing);
+    const auto &nativeFeatures = features.get<vk::PhysicalDeviceVulkan12Features>();
+    auto updateAfterBind = nativeFeatures.descriptorBindingUniformBufferUpdateAfterBind;
+#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+    updateAfterBind &= nativeFeatures.descriptorBindingStorageBufferUpdateAfterBind;
+#endif
+    EXPECT_EQ(tensorFeature.descriptorBindingStorageTensorUpdateAfterBind, updateAfterBind);
 }
 
 VKAPI_ATTR vk::Bool32 VKAPI_CALL collectFeatureValidationError(vk::DebugUtilsMessageSeverityFlagBitsEXT,
@@ -534,6 +540,93 @@ void main() {
         return;
     }
     GTEST_SKIP() << "Non-uniform tensor descriptor indexing is not supported";
+}
+
+TEST(MLEmulationLayerForVulkan, TensorUpdateAfterBindEnablesUniformBufferFeature) {
+    vk::raii::Context ctx{};
+    const auto layers = ctx.enumerateInstanceLayerProperties();
+    if (std::none_of(layers.begin(), layers.end(), [](const auto &layer) {
+            return std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+        })) {
+        GTEST_SKIP() << "Validation layer is required to check enabled downstream features";
+    }
+    auto instance = createInstance(ctx, {"VK_LAYER_ML_Tensor_Emulation", "VK_LAYER_KHRONOS_validation"},
+                                   {VK_EXT_DEBUG_UTILS_EXTENSION_NAME});
+    std::vector<std::string> errors;
+    const vk::DebugUtilsMessengerCreateInfoEXT messengerInfo{{},
+                                                             vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
+                                                             vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation,
+                                                             collectFeatureValidationError,
+                                                             &errors};
+    const vk::raii::DebugUtilsMessengerEXT messenger{instance, messengerInfo};
+
+    for (const auto &physicalDevice : vk::raii::PhysicalDevices{instance}) {
+        const auto supported =
+            physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTensorFeaturesARM>();
+        const auto &tensorFeatures = supported.get<vk::PhysicalDeviceTensorFeaturesARM>();
+        if (!tensorFeatures.descriptorBindingStorageTensorUpdateAfterBind) {
+            continue;
+        }
+        const auto queueInfos = getQueueCreateInfo(physicalDevice, vk::QueueFlagBits::eCompute);
+        if (queueInfos.empty()) {
+            continue;
+        }
+        std::vector<const char *> extensions{VK_ARM_TENSORS_EXTENSION_NAME};
+        if (mlsdk::el::utils::hasExtension(physicalDevice.enumerateDeviceExtensionProperties(),
+                                           VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+            extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+        }
+        enum class FeatureSource { Vulkan12, DescriptorIndexing, None };
+        for (const auto featureSource :
+             {FeatureSource::Vulkan12, FeatureSource::DescriptorIndexing, FeatureSource::None}) {
+            for (const bool nonUniform : {false, true}) {
+                if (nonUniform && !tensorFeatures.shaderStorageTensorArrayNonUniformIndexing) {
+                    continue;
+                }
+                SCOPED_TRACE(static_cast<int>(featureSource));
+                SCOPED_TRACE(nonUniform);
+                vk::PhysicalDeviceFeatures2 features2{};
+                vk::PhysicalDeviceVulkan12Features vulkan12{};
+                vk::PhysicalDeviceDescriptorIndexingFeatures indexing{};
+                vk::PhysicalDeviceTensorFeaturesARM tensors{};
+                tensors.tensors = VK_TRUE;
+                tensors.shaderTensorAccess = VK_TRUE;
+                tensors.descriptorBindingStorageTensorUpdateAfterBind = VK_TRUE;
+                tensors.shaderStorageTensorArrayNonUniformIndexing = nonUniform;
+                if (featureSource == FeatureSource::Vulkan12) {
+                    tensors.pNext = &vulkan12;
+                } else if (featureSource == FeatureSource::DescriptorIndexing) {
+                    tensors.pNext = &indexing;
+                }
+                features2.pNext = &tensors;
+                const vk::DeviceCreateInfo createInfo{{}, queueInfos, {}, extensions, nullptr, &features2};
+                const auto originalFeatures = features2;
+                const auto originalTensors = tensors;
+                const auto originalVulkan12 = vulkan12;
+                const auto originalIndexing = indexing;
+                const vk::raii::Device device{physicalDevice, createInfo};
+                // Use a native uniform-buffer binding so validation checks the enabled
+                // feature even if the tensor layer were to strip the binding flag.
+                const vk::DescriptorSetLayoutBinding binding{0, vk::DescriptorType::eUniformBuffer, 1,
+                                                             vk::ShaderStageFlagBits::eCompute};
+                const vk::DescriptorBindingFlags flag = vk::DescriptorBindingFlagBits::eUpdateAfterBind;
+                const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags{1, &flag};
+                const vk::DescriptorSetLayoutCreateInfo layoutInfo{
+                    vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool, 1, &binding, &flags};
+                EXPECT_NO_THROW((vk::raii::DescriptorSetLayout{device, layoutInfo}));
+                EXPECT_EQ(features2, originalFeatures);
+                EXPECT_EQ(tensors, originalTensors);
+                EXPECT_EQ(vulkan12, originalVulkan12);
+                EXPECT_EQ(indexing, originalIndexing);
+                for (const auto &error : errors) {
+                    ADD_FAILURE() << error;
+                }
+                errors.clear();
+            }
+        }
+        return;
+    }
+    GTEST_SKIP() << "Tensor update-after-bind is not supported";
 }
 
 TEST(MLEmulationLayerForVulkan, CreateTensor) {
