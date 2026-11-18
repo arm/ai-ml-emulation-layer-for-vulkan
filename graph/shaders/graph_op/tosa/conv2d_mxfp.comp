@@ -1,0 +1,115 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define IN_T %in_t_storage%
+#define WEIGHT_T %weight_t_storage%
+#define TYPE_IN %in_t_type%
+#define TYPE_WEIGHT %weight_t_type%
+
+layout(local_size_x = %warpX%, local_size_y = %warpY%, local_size_z = %warpZ%) in;
+
+// Keep the layout shared with Conv2D::PushConstant and the ordinary shader.
+layout(push_constant) uniform PushConstants {
+    int32_t inputZeroPoint;
+    int32_t weightZeroPoint;
+    int32_t pad[4];
+    int32_t stride[2];
+    int32_t dilation[2];
+    uint32_t outputPositionOffset[3];
+} pushConstants;
+
+layout(set = 0, binding = 0) uniform tensorARM<float, 4> outputData;
+#if %in_scaled%
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
+#define INPUT_SIZE(axis) uint(inputMx.values.dimensions[axis])
+#else
+layout(set = 1, binding = 0) uniform tensorARM<IN_T, 4> inputData;
+#define INPUT_SIZE(axis) tensorSizeARM(inputData, axis)
+#endif
+#if %weight_scaled%
+layout(set = 2, binding = 0, std140) uniform WeightDescriptor { MxDescriptor weightMx; };
+#define WEIGHT_SIZE(axis) uint(weightMx.values.dimensions[axis])
+#else
+layout(set = 2, binding = 0) uniform tensorARM<WEIGHT_T, 4> weightsData;
+#define WEIGHT_SIZE(axis) tensorSizeARM(weightsData, axis)
+#endif
+layout(set = 3, binding = 0) uniform tensorARM<float, 1> biasesData;
+
+vec4 readInput(uint n, uint y, uint x, uint ic) {
+#if %in_scaled%
+    vec4 value;
+    for (uint lane = 0; lane < 4; ++lane) {
+        uint index[6] = uint[](n, y, x, ic + lane, 0, 0);
+        value[lane] = read_mxfp8(inputMx, index, 4, TYPE_IN);
+    }
+    return value;
+#else
+    IN_T value[4];
+    tensorReadARM(inputData, uint[](n, y, x, ic), value);
+    return vec4(DECODE_STORAGE_TO_COMP(value[0], TYPE_IN, float),
+                DECODE_STORAGE_TO_COMP(value[1], TYPE_IN, float),
+                DECODE_STORAGE_TO_COMP(value[2], TYPE_IN, float),
+                DECODE_STORAGE_TO_COMP(value[3], TYPE_IN, float));
+#endif
+}
+
+vec4 readWeight(uint oc, uint ky, uint kx, uint ic) {
+#if %weight_scaled%
+    vec4 value;
+    for (uint lane = 0; lane < 4; ++lane) {
+        uint index[6] = uint[](oc, ky, kx, ic + lane, 0, 0);
+        value[lane] = read_mxfp8(weightMx, index, 4, TYPE_WEIGHT);
+    }
+    return value;
+#else
+    WEIGHT_T value[4];
+    tensorReadARM(weightsData, uint[](oc, ky, kx, ic), value);
+    return vec4(DECODE_STORAGE_TO_COMP(value[0], TYPE_WEIGHT, float),
+                DECODE_STORAGE_TO_COMP(value[1], TYPE_WEIGHT, float),
+                DECODE_STORAGE_TO_COMP(value[2], TYPE_WEIGHT, float),
+                DECODE_STORAGE_TO_COMP(value[3], TYPE_WEIGHT, float));
+#endif
+}
+
+void main() {
+    precise float acc[4] = {0.0, 0.0, 0.0, 0.0};
+    uint batches = tensorSizeARM(outputData, 0);
+    uint batchWidth = pushConstants.outputPositionOffset[0] + gl_GlobalInvocationID.x;
+    uint n = batchWidth % batches;
+    uint ox = batchWidth / batches;
+    uint oy = pushConstants.outputPositionOffset[1] + gl_GlobalInvocationID.y;
+    uint oc = pushConstants.outputPositionOffset[2] + gl_GlobalInvocationID.z * 4;
+    uint channels = tensorSizeARM(outputData, 3);
+    if (oy >= tensorSizeARM(outputData, 1) || ox >= tensorSizeARM(outputData, 2) || oc >= channels) {
+        return;
+    }
+
+    for (uint ky = 0; ky < WEIGHT_SIZE(1); ++ky) {
+        int64_t y = int64_t(oy) * pushConstants.stride[0] - pushConstants.pad[0] + int64_t(ky) * pushConstants.dilation[0];
+        for (uint kx = 0; kx < WEIGHT_SIZE(2); ++kx) {
+            int64_t x = int64_t(ox) * pushConstants.stride[1] - pushConstants.pad[2] + int64_t(kx) * pushConstants.dilation[1];
+            if (y < 0 || x < 0 || y >= INPUT_SIZE(1) || x >= INPUT_SIZE(2)) {
+                continue;
+            }
+            const uint IC = INPUT_SIZE(3);
+            for (uint ic = 0; ic < IC; ic += 4) {
+                vec4 value = readInput(n, uint(y), uint(x), ic);
+                for (uint lane = 0; lane < 4 && oc + lane < channels; ++lane) {
+                    precise vec4 product = value * readWeight(oc + lane, ky, kx, ic);
+                    for (uint idx = 0; idx < 4 && ic + idx < IC; ++idx) {
+                        acc[lane] += product[idx];
+                    }
+                }
+            }
+        }
+    }
+
+    for (uint lane = 0; lane < 4 && oc + lane < channels; ++lane) {
+        float bias;
+        tensorReadARM(biasesData, uint[](tensorSizeARM(biasesData, 0) == 1 ? 0 : oc + lane), bias);
+        acc[lane] += bias;
+    }
+    tensorWriteARM(outputData, uint[](n, oy, ox, oc), acc);
+}

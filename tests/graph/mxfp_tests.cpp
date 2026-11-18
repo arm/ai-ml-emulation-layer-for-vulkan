@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "pipeline_cache.hpp"
+#include "compute_graph_op.hpp"
 #include "vulkan_test_utils.hpp"
 
 #include <array>
@@ -32,6 +32,8 @@ class MxShaders : public testing::Test {
         std::vector<vk::raii::DeviceMemory> memories;
         vk::raii::TensorARM tensor{nullptr};
         vk::raii::TensorViewARM view{nullptr};
+        std::shared_ptr<compute::Tensor> graphTensor;
+        VkFormat format;
         std::vector<void *> mapped;
         std::vector<std::vector<int64_t>> dimensions;
         std::vector<std::vector<int64_t>> strides;
@@ -78,6 +80,7 @@ class MxShaders : public testing::Test {
     Operand &tensor(VkFormat format, const std::vector<int64_t> &shape, bool scaled = false, int64_t rowPadding = 0) {
         const auto &dev = &(*device);
         auto operand = std::make_unique<Operand>();
+        operand->format = format;
         operand->dimensions.push_back(shape);
         if (scaled) {
             auto scaleShape = shape;
@@ -88,7 +91,7 @@ class MxShaders : public testing::Test {
         for (size_t plane = 0; plane < operand->dimensions.size(); ++plane) {
             const auto &dimensions = operand->dimensions[plane];
             auto &strides = operand->strides.emplace_back(dimensions.size());
-            strides.back() = format == VK_FORMAT_R32_SFLOAT ? sizeof(float) : 1;
+            strides.back() = plane == 0 ? utils::getFormatInfo(format)->bitWidth / 8 : 1;
             for (size_t axis = dimensions.size() - 1; axis > 0; --axis) {
                 strides[axis - 1] = strides[axis] * dimensions[axis];
                 if (axis + 1 == dimensions.size()) {
@@ -145,6 +148,62 @@ class MxShaders : public testing::Test {
         return *operands.back();
     }
 
+    Operand &ones(VkFormat format, const std::vector<int64_t> &shape, const std::vector<uint8_t> &scales = {},
+                  int64_t rowPadding = 0) {
+        auto &operand = tensor(format, shape, !scales.empty(), rowPadding);
+        const uint32_t bits = format == e4m3                                           ? 0x38u
+                              : format == e5m2                                         ? 0x3cu
+                              : format == VK_FORMAT_R16_SFLOAT                         ? 0x3c00u
+                              : format == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM ? 0x3f80u
+                                                                                       : 0x3f800000u;
+        for (size_t i = 0; i < utils::getElementCount(shape); ++i) {
+            std::memcpy(&operand.element<uint8_t>(0, i), &bits, utils::getFormatInfo(format)->bitWidth / 8);
+        }
+        for (size_t i = 0; i < scales.size(); ++i) {
+            operand.element<uint8_t>(1, i) = scales[i];
+        }
+        return operand;
+    }
+
+    void runConv2D(Operand &input, Operand &weights, Operand &bias, Operand &output,
+                   const std::vector<int32_t> &pad = {0, 0, 0, 0}, const std::vector<int32_t> &stride = {1, 1},
+                   const std::vector<int32_t> &dilation = {1, 1},
+                   const std::array<uint32_t, 3> &maxGroupCount = {1, 1, 1},
+                   const std::array<int8_t, 2> &zeroPoints = {0, 0}) {
+        namespace op = compute::graph_op;
+        const auto &dev = &(*device);
+        const auto &instance = &(*device->getPhysicalDevice()->getInstance());
+        const auto loader = std::make_shared<vk::detail::DispatchLoaderDynamic>(
+            *instance, instance.getDispatcher()->vkGetInstanceProcAddr, *dev, dev.getDispatcher()->vkGetDeviceProcAddr);
+        op::TensorDescriptorMap tensors;
+        for (auto *operand : {&input, &weights, &bias, &output}) {
+            if (!operand->graphTensor) {
+                const auto description = std::make_shared<compute::TensorDescriptor>(
+                    loader, *(&(*device->getPhysicalDevice())), *dev, operand->format, operand->dimensions[0],
+                    operand->strides[0]);
+                if (operand->dimensions.size() == 2) {
+                    description->setBlockScaling({VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, {32}});
+                }
+                operand->graphTensor =
+                    std::make_shared<compute::Tensor>(loader, *dev, description, *operand->tensor, *operand->view);
+                (void)operand->tensor.release();
+                (void)operand->view.release();
+            }
+            tensors.emplace(operand->graphTensor->getTensorDescriptor(), operand->graphTensor);
+        }
+        op::Conv2D pipeline(loader, *dev, cache, input.graphTensor->getTensorDescriptor(),
+                            output.graphTensor->getTensorDescriptor(), weights.graphTensor->getTensorDescriptor(),
+                            bias.graphTensor->getTensorDescriptor(), pad, stride, dilation, zeroPoints[0],
+                            zeroPoints[1], 3, maxGroupCount, "MXFP8 Conv2D test");
+        op::ComputeDescriptorSetMap descriptors;
+        pipeline.getComputePipelineLayout()->makeDescriptorSets(descriptors, tensors);
+        for (const auto &[key, descriptor] : descriptors) {
+            (void)key;
+            descriptor->updateDescriptorSet();
+        }
+        submit([&](const auto &command) { pipeline.cmdBindAndDispatch(*command, descriptors); });
+    }
+
     void run(VkFormat format, bool scaled, const Operand &input, const Operand &output, const Operand &decoded) {
         const auto &dev = &(*device);
         const vk::DescriptorSetLayoutBinding binding{0, vk::DescriptorType::eTensorARM, 1,
@@ -167,7 +226,7 @@ class MxShaders : public testing::Test {
             dev.getDispatcher()->vkUpdateDescriptorSets(*dev, 1, &write, 0, nullptr);
         }
         const std::string type = format == e4m3 ? "float8_e4m3_t" : "float8_e5m2_t";
-        const auto code = cache.lookup("access_mxfp", {scaled ? "mx32_e8m0_" + type : type});
+        const auto code = cache->lookup("access_mxfp", {scaled ? "mx32_e8m0_" + type : type});
         const vk::raii::ShaderModule module(
             dev, vk::ShaderModuleCreateInfo({}, code.size() * sizeof(uint32_t), code.data()));
         const uint32_t rank = uint32_t(input.dimensions[0].size());
@@ -176,21 +235,24 @@ class MxShaders : public testing::Test {
         const vk::PipelineShaderStageCreateInfo stage({}, vk::ShaderStageFlagBits::eCompute, *module, "main",
                                                       &specialization);
         const vk::raii::Pipeline pipeline(dev, nullptr, vk::ComputePipelineCreateInfo({}, stage, *layout));
+        submit([&](const auto &command) {
+            command.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
+            for (uint32_t set = 0; set < layouts.size(); ++set) {
+                command.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, set, *sets[set], {});
+            }
+            command.dispatch(1 + uint32_t(utils::getElementCount(input.dimensions[0])) / 64, 1, 1);
+        });
+    }
+
+    template <typename Record> void submit(Record record) {
+        const auto &dev = &(*device);
         const uint32_t family = device->getPhysicalDevice()->getComputeFamilyIndex();
-        const vk::raii::CommandPool commandsPool(dev, vk::CommandPoolCreateInfo({}, family));
-        vk::raii::CommandBuffers commands(
-            dev, vk::CommandBufferAllocateInfo(*commandsPool, vk::CommandBufferLevel::ePrimary, 1));
+        const vk::raii::CommandPool pool(dev, vk::CommandPoolCreateInfo({}, family));
+        vk::raii::CommandBuffers commands(dev,
+                                          vk::CommandBufferAllocateInfo(*pool, vk::CommandBufferLevel::ePrimary, 1));
         auto &command = commands.front();
         command.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
-        command.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
-        for (uint32_t set = 0; set < layouts.size(); ++set) {
-            command.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, set, *sets[set], {});
-        }
-        uint32_t elements = 1;
-        for (const auto dimension : input.dimensions[0]) {
-            elements *= uint32_t(dimension);
-        }
-        command.dispatch(1 + elements / 64, 1, 1);
+        record(command);
         const vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eHostRead);
         command.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {},
                                 barrier, {}, {});
@@ -203,7 +265,8 @@ class MxShaders : public testing::Test {
 
     std::shared_ptr<utilities::Device> device;
     std::vector<std::unique_ptr<Operand>> operands;
-    compute::PipelineCache cache{nullptr, 0, VK_NULL_HANDLE};
+    std::shared_ptr<compute::PipelineCache> cache =
+        std::make_shared<compute::PipelineCache>(nullptr, 0, VK_NULL_HANDLE);
 };
 
 // Independent arithmetic reference: no production codec or half conversion.
@@ -282,6 +345,72 @@ TEST_F(MxShaders, ReadsAndCopiesBothPlanes) {
         }
     }
 }
+
+#    if VMEL_ENABLE_TOSA_1X
+TEST_F(MxShaders, Conv2DFloat32OperandCombinations) {
+    const std::vector<VkFormat> formats{e4m3, e5m2, VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM,
+                                        VK_FORMAT_R32_SFLOAT};
+    for (const auto inputFormat : formats) {
+        for (const auto weightFormat : formats) {
+            for (const auto scaled : {1, 2, 3}) {
+                if (((scaled & 1) && inputFormat != e4m3 && inputFormat != e5m2) ||
+                    ((scaled & 2) && weightFormat != e4m3 && weightFormat != e5m2)) {
+                    continue;
+                }
+                for (const int64_t channels : {32, 64}) {
+                    SCOPED_TRACE(testing::Message()
+                                 << inputFormat << " " << weightFormat << " " << scaled << " " << channels);
+                    const std::vector<uint8_t> scales =
+                        channels == 32 ? std::vector<uint8_t>{128} : std::vector<uint8_t>{127, 128};
+                    const std::vector<uint8_t> weightScales = scaled != 3      ? scales
+                                                              : channels == 32 ? std::vector<uint8_t>{127}
+                                                                               : std::vector<uint8_t>{128, 127};
+                    auto &input = ones(inputFormat, {1, 1, 1, channels}, scaled & 1 ? scales : std::vector<uint8_t>{});
+                    auto &weights =
+                        ones(weightFormat, {1, 1, 1, channels}, scaled & 2 ? weightScales : std::vector<uint8_t>{});
+                    auto &bias = tensor(VK_FORMAT_R32_SFLOAT, {1});
+                    auto &output = tensor(VK_FORMAT_R32_SFLOAT, {1, 1, 1, 1});
+                    runConv2D(input, weights, bias, output);
+                    EXPECT_EQ(output.element<float>(0, 0), channels == 32 ? 64.0f : scaled == 3 ? 128.0f : 96.0f);
+                }
+            }
+        }
+    }
+}
+
+TEST_F(MxShaders, Conv2DGeometryAndTiling) {
+    auto &input = ones(e4m3, {2, 19, 19, 64}, std::vector<uint8_t>(2 * 19 * 19 * 2, 128), 32);
+    auto &weights = ones(e5m2, {9, 3, 3, 64}, std::vector<uint8_t>(9 * 3 * 3 * 2, 127), 64);
+    for (const int64_t biasChannels : {1, 9}) {
+        auto &bias = tensor(VK_FORMAT_R32_SFLOAT, {biasChannels});
+        for (int64_t c = 0; c < biasChannels; ++c) {
+            bias.element<float>(0, size_t(c)) = float(c + 1);
+        }
+        auto &output = tensor(VK_FORMAT_R32_SFLOAT, {2, 9, 9, 9}, false, 16);
+        runConv2D(input, weights, bias, output, {1, 1, 1, 1}, {2, 2}, {2, 2});
+        for (size_t n = 0; n < 2; ++n) {
+            for (size_t y = 0; y < 9; ++y) {
+                for (size_t x = 0; x < 9; ++x) {
+                    const auto height = y == 0 || y == 8 ? 2u : 3u;
+                    const auto width = x == 0 || x == 8 ? 2u : 3u;
+                    for (size_t c = 0; c < 9; ++c) {
+                        EXPECT_EQ(output.element<float>(0, ((n * 9 + y) * 9 + x) * 9 + c),
+                                  float(height * width * 128 + (biasChannels == 1 ? 1 : c + 1)));
+                    }
+                }
+            }
+        }
+        EXPECT_THROW(runConv2D(input, weights, bias, output, {1, 1, 1, 1}, {2, 2}, {2, 2}, {1, 1, 1}, {1, 0}),
+                     std::invalid_argument);
+        EXPECT_THROW(runConv2D(input, weights, bias, output, {1, 1, 1, 1}, {2, 2}, {2, 2}, {1, 1, 1}, {0, 1}),
+                     std::invalid_argument);
+    }
+    auto &badBias = tensor(e4m3, {1});
+    auto &output = tensor(VK_FORMAT_R32_SFLOAT, {2, 9, 9, 9});
+    EXPECT_THROW(runConv2D(input, weights, badBias, output), std::invalid_argument);
+}
+
+#    endif
 
 #endif // VK_ARM_tensors2
 

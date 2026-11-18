@@ -220,3 +220,31 @@ list(APPEND SPV_FILES ${TOSA_SPV_FILES})
 list(REMOVE_DUPLICATES SPV_FILES)
 get_property(TOSA_CASES DIRECTORY PROPERTY MLEL_TOSA_SHADER_CASES)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tosa_shader_cases.hpp.inc" CONTENT "${TOSA_CASES}" @ONLY)
+
+# MXFP8 Conv2D variants with FP32 output and accumulation.
+if(TARGET mlel_generate_shader_conv2d_mxfp.comp)
+    set(MX_FP8_TYPES mx32_e8m0_float8_e4m3_t mx32_e8m0_float8_e5m2_t)
+    set(MX_FLOAT_TYPES float8_e4m3_t float8_e5m2_t float16_t bfloat16_t float)
+
+    foreach(INPUT_TYPE IN LISTS MX_FP8_TYPES MX_FLOAT_TYPES)
+        foreach(WEIGHT_TYPE IN LISTS MX_FP8_TYPES MX_FLOAT_TYPES)
+            if(NOT INPUT_TYPE IN_LIST MX_FP8_TYPES AND NOT WEIGHT_TYPE IN_LIST MX_FP8_TYPES)
+                continue()
+            endif()
+            foreach(ROLE IN ITEMS INPUT WEIGHT)
+                set(${ROLE}_SCALED 0)
+                set(${ROLE}_VALUE_TYPE "${${ROLE}_TYPE}")
+                if(${ROLE}_TYPE MATCHES "^mx32_e8m0_(.*)$")
+                    set(${ROLE}_SCALED 1)
+                    set(${ROLE}_VALUE_TYPE "${CMAKE_MATCH_1}")
+                endif()
+            endforeach()
+            set(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/conv2d_mxfp_${INPUT_TYPE}_${WEIGHT_TYPE}_float_float.spv")
+            mlel_generate_glsl(INPUT "${CMAKE_CURRENT_BINARY_DIR}/conv2d_mxfp.comp" OUTPUT "${OUTPUT}"
+                REPLACE "in_t=${INPUT_VALUE_TYPE}" "weight_t=${WEIGHT_VALUE_TYPE}"
+                "in_scaled=${INPUT_SCALED}" "weight_scaled=${WEIGHT_SCALED}"
+                "warpX=${WARPX}" "warpY=${WARPY}" "warpZ=${WARPZ}")
+            list(APPEND SPV_FILES "${OUTPUT}")
+        endforeach()
+    endforeach()
+endif()
