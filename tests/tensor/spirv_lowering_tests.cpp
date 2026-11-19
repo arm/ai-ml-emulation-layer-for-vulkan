@@ -102,16 +102,20 @@ OpFunctionEnd
 )");
 }
 
-TEST(TensorSpirvLowering, PreservesNonTensorModuleExactly) {
-    const auto input = assemble(plainShader);
+void expectPreserved(const std::vector<uint32_t> &input) {
     auto output = input;
     bool loweredTensorCompute = true;
     std::string diagnostic;
     EXPECT_TRUE(lowerTensorSpirv(output, loweredTensorCompute, captureDiagnostic(diagnostic)));
     EXPECT_FALSE(loweredTensorCompute);
-    EXPECT_EQ(output, input); // Includes OpNop, names and specialization IDs/defaults.
+    EXPECT_EQ(output, input);
     EXPECT_TRUE(diagnostic.empty());
     EXPECT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(output));
+}
+
+TEST(TensorSpirvLowering, PreservesNonTensorModuleExactly) {
+    // Includes OpNop, names and specialization IDs/defaults.
+    expectPreserved(assemble(plainShader));
 }
 
 void expectLowered(std::vector<uint32_t> &spirv) {
@@ -576,6 +580,15 @@ TEST(TensorSpirvLowering, LowersArrayOperatorVariants) {
         SCOPED_TRACE(name);
         const auto &[words, size] = module;
         const std::vector<uint32_t> input(words, words + size);
+        const auto endsWith = [shaderName = name](std::string_view suffix) {
+            return shaderName.size() >= suffix.size() && shaderName.substr(shaderName.size() - suffix.size()) == suffix;
+        };
+        // BF16-output MXFP8 variants access all operands through backing planes.
+        if (name.rfind("conv2d_mxfp_", 0) == 0 &&
+            (endsWith("_bfloat16_t_float") || endsWith("_bfloat16_t_bfloat16_t"))) {
+            expectPreserved(input);
+            continue;
+        }
         auto spirv = input;
         ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
         EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));

@@ -20,6 +20,9 @@ struct MxDescriptor {
 layout(buffer_reference, std430, buffer_reference_align = 1) buffer TensorByte {
     uint8_t value;
 };
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer BFloat16Element {
+    uint16_t bits;
+};
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer TensorFloat {
     float value;
 };
@@ -52,6 +55,13 @@ void write_plane_float(TensorPlane plane, uint index[6], uint rank, float value)
     uint64_t offset;
     if (tensor_plane_offset(plane, index, rank, offset)) {
         TensorFloat(plane.address + offset).value = value;
+    }
+}
+
+void write_plane_bf16(TensorPlane plane, uint index[6], uint rank, float value) {
+    uint64_t offset;
+    if (tensor_plane_offset(plane, index, rank, offset)) {
+        BFloat16Element(plane.address + offset).bits = f32_to_bf16_rne(value);
     }
 }
 
@@ -91,6 +101,17 @@ float decode_mxfp8(uint8_t raw, uint8_t scale, uint typeTag) {
     uint magnitude = power < -126 ? significand >> uint(-126 - power)
                                  : (uint(power + 127) << 23) | (significand & 0x7fffffu);
     return uintBitsToFloat(sign | magnitude);
+}
+
+// Ordinary FP8 and BF16 operands use their backing plane for bitwise access.
+float read_plane_reduced(TensorPlane plane, uint index[6], uint rank, uint typeTag) {
+    if (IS_FLOAT8(typeTag)) {
+        // An E8M0 scale of 127 represents one for an ordinary FP8 operand.
+        return decode_mxfp8(read_plane_byte(plane, index, rank), uint8_t(127), typeTag);
+    }
+    uint64_t offset;
+    return tensor_plane_offset(plane, index, rank, offset)
+        ? decode_to_f32(BFloat16Element(plane.address + offset).bits) : 0.0;
 }
 
 float read_mxfp8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) {

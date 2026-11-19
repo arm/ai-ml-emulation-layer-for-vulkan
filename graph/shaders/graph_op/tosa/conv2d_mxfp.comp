@@ -5,8 +5,11 @@
 
 #define IN_T %in_t_storage%
 #define WEIGHT_T %weight_t_storage%
+#define OUT_T %out_t_storage%
 #define TYPE_IN %in_t_type%
 #define TYPE_WEIGHT %weight_t_type%
+#define TYPE_OUT %out_t_type%
+#define ACC_T %acc_t%
 
 layout(local_size_x = %warpX%, local_size_y = %warpY%, local_size_z = %warpZ%) in;
 
@@ -20,31 +23,56 @@ layout(push_constant) uniform PushConstants {
     uint32_t outputPositionOffset[3];
 } pushConstants;
 
-layout(set = 0, binding = 0) uniform tensorARM<float, 4> outputData;
+#if TYPE_OUT == TYPE_BFLOAT16
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { TensorPlane outputPlane; };
+layout(set = 3, binding = 0, std140) uniform BiasDescriptor { TensorPlane biasPlane; };
+#define OUTPUT_SIZE(axis) uint(outputPlane.dimensions[axis])
+
+#else
+layout(set = 0, binding = 0) uniform tensorARM<OUT_T, 4> outputData;
+layout(set = 3, binding = 0) uniform tensorARM<OUT_T, 1> biasesData;
+#define OUTPUT_SIZE(axis) tensorSizeARM(outputData, axis)
+#endif
+
 #if %in_scaled%
 layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
 #define INPUT_SIZE(axis) uint(inputMx.values.dimensions[axis])
+#define READ_INPUT_ELEMENT(index) read_mxfp8(inputMx, index, 4, TYPE_IN)
+
+#elif IS_REDUCED_FLOAT(TYPE_IN)
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { TensorPlane inputPlane; };
+#define INPUT_SIZE(axis) uint(inputPlane.dimensions[axis])
+#define READ_INPUT_ELEMENT(index) read_plane_reduced(inputPlane, index, 4, TYPE_IN)
+
 #else
 layout(set = 1, binding = 0) uniform tensorARM<IN_T, 4> inputData;
 #define INPUT_SIZE(axis) tensorSizeARM(inputData, axis)
 #endif
+
 #if %weight_scaled%
 layout(set = 2, binding = 0, std140) uniform WeightDescriptor { MxDescriptor weightMx; };
 #define WEIGHT_SIZE(axis) uint(weightMx.values.dimensions[axis])
+#define READ_WEIGHT_ELEMENT(index) read_mxfp8(weightMx, index, 4, TYPE_WEIGHT)
+
+#elif IS_REDUCED_FLOAT(TYPE_WEIGHT)
+layout(set = 2, binding = 0, std140) uniform WeightDescriptor { TensorPlane weightPlane; };
+#define WEIGHT_SIZE(axis) uint(weightPlane.dimensions[axis])
+#define READ_WEIGHT_ELEMENT(index) read_plane_reduced(weightPlane, index, 4, TYPE_WEIGHT)
+
 #else
 layout(set = 2, binding = 0) uniform tensorARM<WEIGHT_T, 4> weightsData;
 #define WEIGHT_SIZE(axis) tensorSizeARM(weightsData, axis)
 #endif
-layout(set = 3, binding = 0) uniform tensorARM<float, 1> biasesData;
 
 vec4 readInput(uint n, uint y, uint x, uint ic) {
-#if %in_scaled%
+#ifdef READ_INPUT_ELEMENT
     vec4 value;
     for (uint lane = 0; lane < 4; ++lane) {
         uint index[6] = uint[](n, y, x, ic + lane, 0, 0);
-        value[lane] = read_mxfp8(inputMx, index, 4, TYPE_IN);
+        value[lane] = READ_INPUT_ELEMENT(index);
     }
     return value;
+
 #else
     IN_T value[4];
     tensorReadARM(inputData, uint[](n, y, x, ic), value);
@@ -56,13 +84,14 @@ vec4 readInput(uint n, uint y, uint x, uint ic) {
 }
 
 vec4 readWeight(uint oc, uint ky, uint kx, uint ic) {
-#if %weight_scaled%
+#ifdef READ_WEIGHT_ELEMENT
     vec4 value;
     for (uint lane = 0; lane < 4; ++lane) {
         uint index[6] = uint[](oc, ky, kx, ic + lane, 0, 0);
-        value[lane] = read_mxfp8(weightMx, index, 4, TYPE_WEIGHT);
+        value[lane] = READ_WEIGHT_ELEMENT(index);
     }
     return value;
+
 #else
     WEIGHT_T value[4];
     tensorReadARM(weightsData, uint[](oc, ky, kx, ic), value);
@@ -75,14 +104,14 @@ vec4 readWeight(uint oc, uint ky, uint kx, uint ic) {
 
 void main() {
     precise float acc[4] = {0.0, 0.0, 0.0, 0.0};
-    uint batches = tensorSizeARM(outputData, 0);
+    uint batches = OUTPUT_SIZE(0);
     uint batchWidth = pushConstants.outputPositionOffset[0] + gl_GlobalInvocationID.x;
     uint n = batchWidth % batches;
     uint ox = batchWidth / batches;
     uint oy = pushConstants.outputPositionOffset[1] + gl_GlobalInvocationID.y;
     uint oc = pushConstants.outputPositionOffset[2] + gl_GlobalInvocationID.z * 4;
-    uint channels = tensorSizeARM(outputData, 3);
-    if (oy >= tensorSizeARM(outputData, 1) || ox >= tensorSizeARM(outputData, 2) || oc >= channels) {
+    uint channels = OUTPUT_SIZE(3);
+    if (oy >= OUTPUT_SIZE(1) || ox >= OUTPUT_SIZE(2) || oc >= channels) {
         return;
     }
 
@@ -97,19 +126,45 @@ void main() {
             for (uint ic = 0; ic < IC; ic += 4) {
                 vec4 value = readInput(n, uint(y), uint(x), ic);
                 for (uint lane = 0; lane < 4 && oc + lane < channels; ++lane) {
-                    precise vec4 product = value * readWeight(oc + lane, ky, kx, ic);
-                    for (uint idx = 0; idx < 4 && ic + idx < IC; ++idx) {
-                        acc[lane] += product[idx];
+                    vec4 weight = readWeight(oc + lane, ky, kx, ic);
+                    for (uint idx = 0; idx < 4; ++idx) {
+                        precise float product = round_to_precision(value[idx], ACC_T(0)) *
+                                                round_to_precision(weight[idx], ACC_T(0));
+                        precise float sum = acc[lane] + round_to_precision(product, ACC_T(0));
+                        acc[lane] = round_to_precision(sum, ACC_T(0));
                     }
                 }
             }
         }
     }
 
+#if TYPE_OUT != TYPE_BFLOAT16
+    OUT_T outData[4] = {OUT_T(0), OUT_T(0), OUT_T(0), OUT_T(0)};
+#endif
+
     for (uint lane = 0; lane < 4 && oc + lane < channels; ++lane) {
-        float bias;
+#if TYPE_OUT == TYPE_BFLOAT16
+        uint biasChannel = biasPlane.dimensions[0] == 1 ? 0u : oc + lane;
+        float biasValue = read_plane_reduced(biasPlane, uint[](biasChannel, 0, 0, 0, 0, 0), 1, TYPE_BFLOAT16);
+
+#else
+        OUT_T bias;
         tensorReadARM(biasesData, uint[](tensorSizeARM(biasesData, 0) == 1 ? 0 : oc + lane), bias);
-        acc[lane] += bias;
+        float biasValue = float(bias);
+#endif
+
+        // TOSA converts the dot product to output precision before adding the bias.
+        precise float sum = round_to_precision(acc[lane], OUT_T(0)) + biasValue;
+
+#if TYPE_OUT == TYPE_BFLOAT16
+        write_plane_bf16(outputPlane, uint[](n, oy, ox, oc + lane, 0, 0), 4, sum);
+
+#else
+        outData[lane] = OUT_T(round_to_precision(sum, OUT_T(0)));
+#endif
     }
-    tensorWriteARM(outputData, uint[](n, oy, ox, oc), acc);
+
+#if TYPE_OUT != TYPE_BFLOAT16
+    tensorWriteARM(outputData, uint[](n, oy, ox, oc), outData);
+#endif
 }

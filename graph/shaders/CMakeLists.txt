@@ -9,7 +9,7 @@
 # Get a list of all shaders under graph_op/, excluding the shared common headers.
 file(GLOB_RECURSE SOURCES_GRAPH_OP CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/*.comp")
 list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/(mxfp_)?common\\.comp$")
-if(VMEL_TESTS_ENABLE)
+if(VMEL_TESTS_ENABLE AND VMEL_ENABLE_TOSA_1X)
     list(APPEND SOURCES_GRAPH_OP "${PROJECT_SOURCE_DIR}/tests/shader/access_mxfp.comp")
 endif()
 if(NOT VMEL_ENABLE_TOSA_1X OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -338,7 +338,7 @@ mlel_spv_optical_flow(
     block_match_of block_match_of_cost_img DEFINE OUTPUT_FLOW=0 OUTPUT_COST=1)
 
 # Generate independently compiled SPIR-V modules and their lookup registry
-if(VMEL_TESTS_ENABLE)
+if(VMEL_TESTS_ENABLE AND VMEL_ENABLE_TOSA_1X)
     include(${PROJECT_SOURCE_DIR}/tests/shader/mxfp_shader_variants.cmake)
 endif()
 mlel_generate_spv_library()
