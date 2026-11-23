@@ -108,7 +108,9 @@ The following dependencies are also needed:
 - [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools).
 - [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross).
 - [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers).
-- [GoogleTest](https://github.com/google/googletest). Optional, for testing.
+- [GoogleTest and GoogleMock](https://github.com/google/googletest). Required when building unit tests.
+  Set `GTEST_PATH` to the googletest source tree with `BUILD_GMOCK=ON`, or
+  install both libraries for discovery through `find_package(GTest)`.
 
 For the preferred dependency versions see the manifest file.
 

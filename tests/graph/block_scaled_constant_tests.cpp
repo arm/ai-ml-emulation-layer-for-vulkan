@@ -8,6 +8,8 @@
 #include "tensor.hpp"
 
 #include "source/opt/build_module.h"
+
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -27,9 +29,9 @@ class BlockScaledConstants : public testing::Test {
     std::array<std::array<uint8_t, 256>, 2> memory{};
     std::array<VkDeviceMemory, 2> bindings{};
     size_t allocationCount = 0;
-    size_t createdTensorCount = 0;
-    size_t destroyedTensorCount = 0;
-    std::array<size_t, 2> freedMemoryCounts{};
+    testing::MockFunction<void(VkTensorARM)> createdTensor;
+    testing::MockFunction<void(VkTensorARM)> destroyedTensor;
+    testing::MockFunction<void(VkDeviceMemory)> freedMemory;
 
     static BlockScaledConstants &state(VkDevice device) { return *reinterpret_cast<BlockScaledConstants *>(device); }
 
@@ -63,12 +65,11 @@ class BlockScaledConstants : public testing::Test {
         EXPECT_EQ(scaled->pPlaneDescriptions[1].pDimensions[1], 1);
         EXPECT_EQ(scaled->pPlaneDescriptions[1].format, VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM);
         *tensor = reinterpret_cast<VkTensorARM>(device);
-        ++state(device).createdTensorCount;
+        state(device).createdTensor.Call(*tensor);
         return VK_SUCCESS;
     }
     static void VKAPI_CALL destroyTensor(VkDevice device, VkTensorARM tensor, const VkAllocationCallbacks *) {
-        EXPECT_EQ(tensor, reinterpret_cast<VkTensorARM>(device));
-        ++state(device).destroyedTensorCount;
+        state(device).destroyedTensor.Call(tensor);
     }
     static VkResult VKAPI_CALL createView(VkDevice, const VkTensorViewCreateInfoARM *info,
                                           const VkAllocationCallbacks *, VkTensorViewARM *view) {
@@ -95,14 +96,7 @@ class BlockScaledConstants : public testing::Test {
         return VK_SUCCESS;
     }
     static void VKAPI_CALL free(VkDevice device, VkDeviceMemory allocation, const VkAllocationCallbacks *) {
-        auto &self = state(device);
-        for (size_t index = 0; index < self.memory.size(); ++index) {
-            if (allocation == reinterpret_cast<VkDeviceMemory>(self.memory[index].data())) {
-                ++self.freedMemoryCounts[index];
-                return;
-            }
-        }
-        ADD_FAILURE() << "Unexpected device memory handle";
+        state(device).freedMemory.Call(allocation);
     }
     static VkResult VKAPI_CALL map(VkDevice, VkDeviceMemory memory, VkDeviceSize, VkDeviceSize, VkMemoryMapFlags,
                                    void **data) {
@@ -158,12 +152,14 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
         }
         bindings.fill(VK_NULL_HANDLE);
         allocationCount = 0;
-        createdTensorCount = 0;
-        destroyedTensorCount = 0;
-        freedMemoryCounts.fill(0);
 
+        const auto tensorHandle = reinterpret_cast<VkTensorARM>(this);
         const auto valueMemory = reinterpret_cast<VkDeviceMemory>(memory[0].data());
         const auto scaleMemory = reinterpret_cast<VkDeviceMemory>(memory[1].data());
+        EXPECT_CALL(createdTensor, Call(tensorHandle)).Times(1);
+        EXPECT_CALL(destroyedTensor, Call(tensorHandle)).Times(1);
+        EXPECT_CALL(freedMemory, Call(valueMemory)).Times(1);
+        EXPECT_CALL(freedMemory, Call(scaleMemory)).Times(1);
 
         const std::array<int64_t, 2> valueStrides{valueRowStride, 1};
         const std::array<int64_t, 2> scaleStrides{scaleRowStride, 1};
@@ -208,14 +204,17 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
             EXPECT_EQ(memory[1][scaleStride], payload[valueSize + scaleStride]);
             EXPECT_EQ(memory[1][2 * scaleStride], 0);
         }
-        EXPECT_EQ(createdTensorCount, 1u);
-        EXPECT_EQ(destroyedTensorCount, 1u);
-        EXPECT_EQ(freedMemoryCounts[0], 1u);
-        EXPECT_EQ(freedMemoryCounts[1], 1u);
+        EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(&createdTensor));
+        EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(&destroyedTensor));
+        EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(&freedMemory));
     }
 }
 
 TEST_F(BlockScaledConstants, RejectsInvalidScaledConstantMetadata) {
+    EXPECT_CALL(createdTensor, Call(testing::_)).Times(0);
+    EXPECT_CALL(destroyedTensor, Call(testing::_)).Times(0);
+    EXPECT_CALL(freedMemory, Call(testing::_)).Times(0);
+
     const std::array<int64_t, 2> valueShape{2, 32};
     const std::array<int64_t, 2> scaleShape{2, 1};
     const std::array planeTypes{VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
@@ -250,7 +249,6 @@ TEST_F(BlockScaledConstants, RejectsInvalidScaledConstantMetadata) {
     unsupportedPlanes[1].format = VK_FORMAT_R8_UINT;
     EXPECT_THROW(pipeline.makeConstTensor(constant), std::invalid_argument);
     EXPECT_EQ(allocationCount, 0u);
-    EXPECT_EQ(createdTensorCount, 0u);
 }
 
 TEST_F(BlockScaledConstants, RejectsConstantThatDisagreesWithSpirvType) {
@@ -316,6 +314,12 @@ OpGraphEndARM
     const std::array<uint8_t, 66> payload{};
     const VkDataGraphPipelineConstantARM constant{VK_STRUCTURE_TYPE_DATA_GRAPH_PIPELINE_CONSTANT_ARM, &description, 17,
                                                   payload.data()};
+    const auto tensorHandle = reinterpret_cast<VkTensorARM>(this);
+    EXPECT_CALL(createdTensor, Call(tensorHandle)).Times(1);
+    EXPECT_CALL(destroyedTensor, Call(tensorHandle)).Times(1);
+    EXPECT_CALL(freedMemory, Call(reinterpret_cast<VkDeviceMemory>(memory[0].data()))).Times(1);
+    EXPECT_CALL(freedMemory, Call(reinterpret_cast<VkDeviceMemory>(memory[1].data()))).Times(1);
+
     graph_op::GraphPipeline pipeline(loader, reinterpret_cast<VkPhysicalDevice>(this), reinterpret_cast<VkDevice>(this),
                                      nullptr);
     pipeline.makeConstTensor(constant);
