@@ -203,22 +203,28 @@ class TensorLayer : public VulkanLayerImpl {
         return VulkanLayerImpl::vk_layerGetPhysicalDeviceProcAddr(instance, name);
     }
 
-    static VkResult VKAPI_CALL vkCreateTensorARM(VkDevice device, const VkTensorCreateInfoARM *createInfo,
-                                                 const VkAllocationCallbacks *allocator, VkTensorARM *tensor) {
+    static bool hasValidTensorDescription(const VkTensorCreateInfoARM *createInfo) {
 #ifdef VK_ARM_tensors2
         const auto *scaled = findType<VkBlockScaledTensorDescriptionARM>(
             createInfo->pNext, VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM);
-        if ((scaled && (createInfo->pDescription ||
-                        scaled->blockScalingScheme != VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM ||
-                        scaled->planeCount != 2 || !scaled->pPlaneTypes || !scaled->pPlaneDescriptions ||
-                        scaled->pPlaneTypes[0] != VK_TENSOR_PLANE_VALUES_ARM ||
-                        scaled->pPlaneTypes[1] != VK_TENSOR_PLANE_SCALES_ARM)) ||
-            (!scaled && !createInfo->pDescription)) {
+        if (scaled) {
+            return !createInfo->pDescription &&
+                   scaled->blockScalingScheme == VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM &&
+                   scaled->planeCount == 2 && scaled->pPlaneTypes && scaled->pPlaneDescriptions &&
+                   scaled->pPlaneTypes[0] == VK_TENSOR_PLANE_VALUES_ARM &&
+                   scaled->pPlaneTypes[1] == VK_TENSOR_PLANE_SCALES_ARM;
+        }
+#endif
+        return createInfo->pDescription != nullptr;
+    }
+
+    static VkResult VKAPI_CALL vkCreateTensorARM(VkDevice device, const VkTensorCreateInfoARM *createInfo,
+                                                 const VkAllocationCallbacks *allocator, VkTensorARM *tensor) {
+        if (!hasValidTensorDescription(createInfo)) {
             tensorLog(Severity::Error) << "Unsupported tensor creation description" << std::endl;
             *tensor = VK_NULL_HANDLE;
             return VK_ERROR_VALIDATION_FAILED;
         }
-#endif
         auto *tensorARM = allocateObject<TensorARM>(allocator);
         VkResult result;
         try {
@@ -341,24 +347,29 @@ class TensorLayer : public VulkanLayerImpl {
     static void VKAPI_CALL vkGetDeviceTensorMemoryRequirementsARM(VkDevice device,
                                                                   const VkDeviceTensorMemoryRequirementsARM *info,
                                                                   VkMemoryRequirements2 *requirements) {
+        try {
+            if (!hasValidTensorDescription(info->pCreateInfo)) {
+                throw std::invalid_argument("Unsupported tensor creation description");
+            }
+            std::optional<uint32_t> planeIndex;
 #ifdef VK_ARM_tensors2
-        const auto *createInfo = info->pCreateInfo;
-        if (findType<VkBaseInStructure>(createInfo->pNext, VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM) ||
-            !createInfo->pDescription) {
-            // Implementation limit: return no requirements for block-scaled tensors here.
-            // The draft provides neither a plane selector nor a rule for combining plane requirements.
-            tensorLog(Severity::Error) << "Unsupported device tensor memory query" << std::endl;
+            // Approved draft assumption pending the registry update for device queries.
+            if (const auto *plane =
+                    findType<VkTensorPlaneInfoARM>(info->pNext, VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM)) {
+                planeIndex = plane->planeIndex;
+            }
+#endif
+            TensorARM::getDeviceTensorMemoryRequirements(*VulkanLayerImpl::getHandle(device), *info->pCreateInfo,
+                                                         requirements, planeIndex);
+        } catch (const std::exception &error) {
+            tensorLog(Severity::Error) << error.what() << std::endl;
             requirements->memoryRequirements = {};
             if (auto *dedicated = findTypeMutable<VkMemoryDedicatedRequirements>(
                     requirements->pNext, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS)) {
                 dedicated->prefersDedicatedAllocation = VK_FALSE;
                 dedicated->requiresDedicatedAllocation = VK_FALSE;
             }
-            return;
         }
-#endif
-        TensorARM::getDeviceTensorMemoryRequirements(*VulkanLayerImpl::getHandle(device), *info->pCreateInfo,
-                                                     requirements);
     }
 
     static void VKAPI_CALL vkCmdCopyTensorARM(VkCommandBuffer commandBuffer,
