@@ -40,6 +40,12 @@
   `VkTensorPlaneInfoARM` in `VkDeviceTensorMemoryRequirementsARM::pNext`, under
   the approved draft API assumption pending its addition to the registry.
   Queries share tensor creation's layout calculation, including coupled strides.
+- Prepared graph-session allocation and binding for both block-scaled tensor
+  planes in the Linear, BestFit, and Interval planners. BestFit and Interval reuse
+  scaled storage after the last consumer, reserving both planes together. Session
+  storage uses decoded graph scaling metadata and supports FP8/E8M0 blocks of 32.
+  Per-plane device memory queries avoid temporary tensor creation. Both storage
+  planes currently request transfer usage only.
 
 ### Build, Packaging & Dependencies
 
