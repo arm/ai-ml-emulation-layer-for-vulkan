@@ -13,6 +13,8 @@
 #include "graph_log.hpp"
 #include "graph_tosa_ext_inst.hpp"
 
+#include <algorithm>
+#include <array>
 #include <spirv/unified1/TOSA.001000.1.h>
 
 /*******************************************************************************
@@ -99,9 +101,12 @@ void GraphPassExtInst::handleGraph(const Graph *graph, const Decoders &decoders)
                 scaled |= operand && operand->type_id() && isScaled(operand->type_id());
             });
             if (scaled) {
+                constexpr std::array<uint32_t, 2> blockScaledTosaOpcodes{TOSACONV2D, TOSACONCAT};
                 const auto opcode = opExtInst->GetSingleWordInOperand(1);
-                if (imports.at(importId)->importName != tosaSpv1x || opcode != TOSACONV2D) {
-                    throw std::invalid_argument("Block-scaled graph operations require TOSA.1x.1 CONV2D");
+                const auto supportedOpcode = std::find(blockScaledTosaOpcodes.begin(), blockScaledTosaOpcodes.end(),
+                                                       opcode) != blockScaledTosaOpcodes.end();
+                if (imports.at(importId)->importName != tosaSpv1x || !supportedOpcode) {
+                    throw std::invalid_argument("Block-scaled graph operations require TOSA.1x.1 CONV2D or CONCAT");
                 }
             }
 #endif

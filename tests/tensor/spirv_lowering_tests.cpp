@@ -407,7 +407,7 @@ TEST(TensorSpirvLowering, LowersNumericScalarLayoutVariants) {
     for (const auto &[name, module] : compute::precompiledSpirvModules) {
         const auto it = operators.find(name.substr(0, name.find('_')));
         if (it == operators.end() || name.find("_bool") != std::string::npos ||
-            name.rfind("transpose_conv2d_", 0) == 0) {
+            name.find("_mxfp") != std::string::npos || name.rfind("transpose_conv2d_", 0) == 0) {
             continue;
         }
         SCOPED_TRACE(name);

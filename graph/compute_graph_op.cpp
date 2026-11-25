@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <string_view>
 
@@ -45,12 +46,15 @@ const ArithmeticTypeInfo *getTosaArithmeticTypeInfo(VkFormat format, IntegerInte
     return getArithmeticTypeInfo(type);
 }
 
+bool isFp8ValueFormat(VkFormat format) {
+    return format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
+           format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
+}
+
 std::string getMxfp8OperandShaderType(VkFormat format, bool scaled) {
-    const bool fp8 = format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
-                     format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
     const bool unscaledFloat = format == VK_FORMAT_R16_SFLOAT ||
                                format == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM || format == VK_FORMAT_R32_SFLOAT;
-    if (!fp8 && (scaled || !unscaledFloat)) {
+    if (!isFp8ValueFormat(format) && (scaled || !unscaledFloat)) {
         throw std::invalid_argument("Unsupported operand format for block-scaled CONV2D");
     }
     const auto *type = getTosaArithmeticTypeInfo(format, IntegerInterpretation::Signed);
@@ -74,10 +78,10 @@ ScalarType accScalarType(uint32_t accType) {
     }
 }
 
-#ifdef VK_ARM_tensors2
 // Planar OCP microscaling assigns one scale to every 32 values.
 constexpr uint32_t ocpMicroscalingBlockSize = 32;
 
+#ifdef VK_ARM_tensors2
 void checkBlockScaledPlaneDescriptions(const VkBlockScaledTensorDescriptionARM &description) {
     if (description.blockScalingScheme != VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM ||
         description.planeCount != 2 || description.pPlaneTypes == nullptr ||
@@ -93,6 +97,42 @@ void checkBlockScaledPlaneDescriptions(const VkBlockScaledTensorDescriptionARM &
     }
 }
 #endif
+
+void validateMxLayoutPair(const TensorDescriptor &input, const TensorDescriptor &output) {
+    const bool inputScaled = isBlockScaled(input);
+    const bool outputScaled = isBlockScaled(output);
+    if (!inputScaled && !outputScaled) {
+        return;
+    }
+    if (!inputScaled || !outputScaled || input.getFormat() != output.getFormat()) {
+        throw std::invalid_argument("MXFP8 layout operations require matching scaled input and output formats");
+    }
+    if (!isFp8ValueFormat(input.getFormat())) {
+        throw std::invalid_argument("Block-scaled layout operations require FP8 E4M3 or E5M2 values");
+    }
+#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+    throw std::invalid_argument("Block-scaled layout operations are unavailable in this Darwin build");
+#endif
+}
+
+void validateConcatSlice(const TensorDescriptor &input, const TensorDescriptor &output, uint32_t axis,
+                         uint32_t offset) {
+    const auto &inputShape = input.getDimensions();
+    const auto &outputShape = output.getDimensions();
+    if (inputShape.size() != outputShape.size() || axis >= outputShape.size()) {
+        throw std::invalid_argument("CONCAT requires matching input/output ranks and a valid axis");
+    }
+    for (size_t dimension = 0; dimension < outputShape.size(); ++dimension) {
+        if (inputShape[dimension] <= 0 || outputShape[dimension] <= 0 ||
+            (dimension != axis && inputShape[dimension] != outputShape[dimension])) {
+            throw std::invalid_argument("CONCAT input and output dimensions do not match");
+        }
+    }
+    if (uint64_t(offset) + uint64_t(inputShape[axis]) > uint64_t(outputShape[axis]) ||
+        (output.getBlockScaling() && axis + 1 == outputShape.size() && offset % ocpMicroscalingBlockSize != 0)) {
+        throw std::invalid_argument("CONCAT input slice exceeds the output or splits an MXFP8 block");
+    }
+}
 
 } // namespace
 
@@ -834,8 +874,7 @@ Concat::Concat(const std::shared_ptr<VULKAN_HPP_NAMESPACE::detail::DispatchLoade
                const std::shared_ptr<TensorDescriptor> &_output, const uint32_t _axis, const uint32_t _offset,
                const std::string &debugName)
     : ComputePipeline(_loader, _device, createDescriptorMap(_input, _output), {&pushConstant, sizeof(pushConstant)},
-                      _pipelineCache, createSpirv(_pipelineCache, _output->getFormat()), debugName,
-                      {_input->getRank()}),
+                      _pipelineCache, selectSpirv(_pipelineCache, *_input, *_output), debugName, {_input->getRank()}),
       pushConstant{createPushConstant(_axis, _offset)} {}
 
 Concat::PushConstant Concat::createPushConstant(const uint32_t axis, const uint32_t offset) const {
@@ -871,6 +910,15 @@ SpirvBinary Concat::createSpirv(const std::shared_ptr<PipelineCache> &_pipelineC
     const auto *inOutType = getTosaArithmeticTypeInfo(outputFormat, IntegerInterpretation::Signed);
 
     return _pipelineCache->lookup(shaderName, {inOutType->glslType});
+}
+
+SpirvBinary Concat::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                const TensorDescriptor &output) {
+    if (!input.getBlockScaling() && !output.getBlockScaling()) {
+        return createSpirv(pipelineCache, output.getFormat());
+    }
+    validateMxLayoutPair(input, output);
+    return pipelineCache->lookup("concat_mxfp", {});
 }
 
 /*******************************************************************************
@@ -2517,10 +2565,27 @@ void GraphPipeline::makeClz(const std::shared_ptr<TensorDescriptor> &input1,
 void GraphPipeline::makeConcat(const std::vector<std::shared_ptr<TensorDescriptor>> &_inputs,
                                const std::shared_ptr<TensorDescriptor> &output, const uint32_t axis,
                                const std::string &debugName) {
-    uint32_t offset = 0;
+    if (_inputs.empty() || axis >= output->getRank()) {
+        throw std::invalid_argument("CONCAT requires at least one input and a valid axis");
+    }
+    std::vector<uint32_t> offsets;
+    offsets.reserve(_inputs.size());
+    uint64_t total = 0;
     for (const auto &input : _inputs) {
-        makePipeline<Concat>(input, output, axis, offset, debugName);
-        offset += static_cast<uint32_t>(input->getDimensions()[axis]);
+        if (total > std::numeric_limits<uint32_t>::max()) {
+            throw std::invalid_argument("CONCAT axis offset exceeds the supported range");
+        }
+        const auto offset = static_cast<uint32_t>(total);
+        validateConcatSlice(*input, *output, axis, offset);
+        offsets.push_back(offset);
+        total += static_cast<uint64_t>(input->getDimensions()[axis]);
+    }
+    if (total != static_cast<uint64_t>(output->getDimensions()[axis])) {
+        throw std::invalid_argument("CONCAT output axis must equal the sum of input axes");
+    }
+
+    for (size_t i = 0; i < _inputs.size(); ++i) {
+        makePipeline<Concat>(_inputs[i], output, axis, offsets[i], debugName);
     }
 }
 

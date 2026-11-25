@@ -221,6 +221,16 @@ list(REMOVE_DUPLICATES SPV_FILES)
 get_property(TOSA_CASES DIRECTORY PROPERTY MLEL_TOSA_SHADER_CASES)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tosa_shader_cases.hpp.inc" CONTENT "${TOSA_CASES}" @ONLY)
 
+# Layout operations copy raw value/scale pairs for either FP8 encoding.
+foreach(OPERATION IN ITEMS concat)
+    if(TARGET mlel_generate_shader_${OPERATION}_mxfp.comp)
+        set(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${OPERATION}_mxfp.spv")
+        mlel_generate_glsl(INPUT "${CMAKE_CURRENT_BINARY_DIR}/${OPERATION}_mxfp.comp" OUTPUT "${OUTPUT}"
+            REPLACE "warpX=${WARP1D}")
+        list(APPEND SPV_FILES "${OUTPUT}")
+    endif()
+endforeach()
+
 # TOSA 1.1 MXFP8 Conv2D precision rows; at least one operand is scaled.
 if(TARGET mlel_generate_shader_conv2d_mxfp.comp)
     set(MX_FP8_TYPES mx32_e8m0_float8_e4m3_t mx32_e8m0_float8_e5m2_t)
