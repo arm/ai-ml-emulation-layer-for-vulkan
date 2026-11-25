@@ -951,7 +951,7 @@ TEST_F(MxGraphs, Conv2DRejectsMismatchedMetadataAndZeroPoints) {
 #    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 class MxLayoutGraphs : public MxGraphs, public testing::WithParamInterface<VkFormat> {
   protected:
-    static std::string layoutGraphDeclarations(const Bindings &bindings) {
+    template <size_t N> static std::string layoutGraphDeclarations(const std::array<Operand *, N> &bindings) {
         const auto format = GetParam();
         std::ostringstream source;
         source << R"(
@@ -1090,10 +1090,150 @@ TEST_P(MxLayoutGraphs, BlockScaledConcat) {
     runGraph(mismatched, concatGraphSource(mismatched), VK_ERROR_UNKNOWN, "matching scaled");
 }
 
-INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8),
-                         [](const testing::TestParamInfo<VkFormat> &info) {
-                             return info.param == mxint8 ? "MxInt8" : info.param == e4m3 ? "E4M3" : "E5M2";
-                         });
+TEST_P(MxLayoutGraphs, BlockScaledReshape) {
+    const auto format = GetParam();
+    constexpr size_t blockSize = 32;
+    constexpr size_t blockCount = 8;
+    constexpr size_t valueCount = blockCount * blockSize;
+    constexpr std::array<uint8_t, blockCount> scales{120, 126, 128, 134, 124, 132, 122, 130};
+    auto &input = tensor(format, {2, 1, 2, 2 * blockSize}, true, 32);
+    auto &output = tensor(format, {blockCount, blockSize}, true, 32);
+    for (size_t i = 0; i < valueCount; ++i) {
+        input.element<uint8_t>(0, i) = static_cast<uint8_t>(i);
+        output.element<uint8_t>(0, i) = static_cast<uint8_t>(valueCount - 1 - i);
+    }
+    for (size_t i = 0; i < scales.size(); ++i) {
+        input.element<uint8_t>(1, i) = scales[i];
+    }
+
+    const std::array bindings{&input, &output};
+    const auto source = layoutGraphDeclarations(bindings) + R"(
+%shape_shape = OpConstantComposite %array1 %u2
+%shape_type = OpTypeTensorARM %u32 %u1 %shape_shape
+%shape = OpConstantComposite %shape_type %dim1_0 %dim1_1
+%graph_type = OpTypeGraphARM 1 %type0 %type1
+OpGraphEntryPointARM %graph "main" %var0 %var1
+%graph = OpGraphARM %graph_type
+%input = OpGraphInputARM %type0 %u0
+%result = OpExtInst %type1 %tosa RESHAPE %input %shape
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+    for (size_t i = 0; i < valueCount; ++i) {
+        EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i)) << "value index " << i;
+    }
+    for (size_t i = 0; i < scales.size(); ++i) {
+        EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
+    }
+}
+
+class Fp8LayoutGraphs : public MxLayoutGraphs {
+  protected:
+    static std::string layoutChainSource(const Bindings &bindings, uint32_t scaleNumerator, uint32_t scaleDenominator) {
+        std::ostringstream source;
+        source << layoutGraphDeclarations(bindings) << "%reshape_channels = OpConstant %u32 "
+               << bindings.back()->dimensions[0].back() << '\n'
+               << "%num = OpConstant %u32 " << scaleNumerator << '\n'
+               << "%den = OpConstant %u32 " << scaleDenominator << '\n';
+        source << R"(
+%two_shape = OpConstantComposite %array1 %u2
+%four_shape = OpConstantComposite %array1 %u4
+%u32x4_type = OpTypeTensorARM %u32 %u1 %four_shape
+%u32x2_type = OpTypeTensorARM %u32 %u1 %two_shape
+%joined_shape = OpConstantComposite %array2 %dim2_0 %dim3_3
+%reshaped_shape = OpConstantComposite %array4 %u1 %u1 %dim2_0 %reshape_channels
+%joined_type = OpTypeTensorARM %mx_value %u2 %joined_shape
+%reshaped_type = OpTypeTensorARM %mx_value %u4 %reshaped_shape
+%shape = OpConstantComposite %u32x4_type %u1 %u1 %dim2_0 %reshape_channels
+%scale = OpConstantComposite %u32x4_type %u1 %u1 %num %den
+%zero = OpConstantNull %u32x2_type
+)" << concatGraphEntry
+               << R"(
+%joined = OpExtInst %joined_type %tosa CONCAT %u1 %left %right
+%reshaped = OpExtInst %reshaped_type %tosa RESHAPE %joined %shape
+%result = OpExtInst %type3 %tosa RESIZE %u1 %reshaped %scale %zero %zero
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+        return source.str();
+    }
+};
+
+TEST_P(Fp8LayoutGraphs, BlockScaledLayoutChain) {
+    const auto format = GetParam();
+    constexpr size_t blockSize = 32;
+    constexpr size_t blocksPerPixel = 2;
+    constexpr size_t channels = blocksPerPixel * blockSize;
+    constexpr uint32_t scaleNumerator = 2048;
+    constexpr uint32_t scaleDenominator = 2047;
+    // Use five complete scale intervals between the first and last pixel.
+    constexpr size_t resizeIntervals = 5;
+    constexpr size_t inputWidth = resizeIntervals * scaleDenominator + 1;
+    constexpr size_t outputWidth = resizeIntervals * scaleNumerator + 1;
+    constexpr size_t halfPixelTie = 9216;
+    constexpr size_t lastHeadRow = 9212;
+    constexpr size_t headWidth = lastHeadRow + 1;
+    auto &head = tensor(format, {headWidth, blockSize}, true, blockSize);
+    auto &tail = tensor(format, {inputWidth - headWidth, blockSize}, true);
+    auto &right = tensor(format, {inputWidth, blockSize}, true);
+    auto &output = tensor(format, {1, 1, outputWidth, channels}, true);
+    const Bindings bindings{&head, &tail, &right, &output};
+    const auto source = layoutChainSource(bindings, scaleNumerator, scaleDenominator);
+
+    // Give every sampled channel a distinct raw byte and every block its own scale.
+    uint8_t value = 1;
+    uint8_t scale = 120;
+    const auto fillBlock = [&](Operand &operand, size_t row) {
+        for (size_t channel = 0; channel < blockSize; ++channel) {
+            operand.element<uint8_t>(0, row * blockSize + channel) = value++;
+        }
+        operand.element<uint8_t>(1, row) = scale++;
+    };
+    fillBlock(head, 0);
+    fillBlock(right, 0);
+    fillBlock(head, lastHeadRow);
+    fillBlock(right, lastHeadRow);
+    fillBlock(tail, 0);
+    fillBlock(right, headWidth);
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+    const auto checkPixel = [&](size_t x, size_t inputRow) {
+        SCOPED_TRACE(testing::Message() << "output pixel " << x << ", input row " << inputRow);
+        const bool inHead = inputRow < headWidth;
+        const auto &left = inHead ? head : tail;
+        const auto leftRow = inHead ? inputRow : inputRow - headWidth;
+        const auto pixelStart = x * channels;
+        for (size_t channel = 0; channel < blockSize; ++channel) {
+            EXPECT_EQ(output.element<uint8_t>(0, pixelStart + channel),
+                      left.element<uint8_t>(0, leftRow * blockSize + channel))
+                << "left channel " << channel;
+            EXPECT_EQ(output.element<uint8_t>(0, pixelStart + blockSize + channel),
+                      right.element<uint8_t>(0, inputRow * blockSize + channel))
+                << "right channel " << channel;
+        }
+        EXPECT_EQ(output.element<uint8_t>(1, x * blocksPerPixel), left.element<uint8_t>(1, leftRow));
+        EXPECT_EQ(output.element<uint8_t>(1, x * blocksPerPixel + 1), right.element<uint8_t>(1, inputRow));
+    };
+    checkPixel(0, 0);
+    // The tie and next pixel select the last head row. At the next pixel, FP32 would round into tail.
+    checkPixel(halfPixelTie, lastHeadRow);
+    checkPixel(halfPixelTie + 1, lastHeadRow);
+    checkPixel(halfPixelTie + 2, headWidth);
+
+    auto malformed = source;
+    const auto reshapeChannels = "%reshape_channels = OpConstant %u32 " + std::to_string(channels);
+    const auto at = malformed.find(reshapeChannels);
+    ASSERT_NE(at, std::string::npos);
+    // Four channels leave a partial block in the intermediate RESHAPE descriptor.
+    malformed.replace(at, reshapeChannels.size(), "%reshape_channels = OpConstant %u32 4");
+    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "plane dimensions");
+}
+
+const auto layoutFormatName = [](const testing::TestParamInfo<VkFormat> &info) {
+    return info.param == mxint8 ? "MxInt8" : info.param == e4m3 ? "E4M3" : "E5M2";
+};
+INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8), layoutFormatName);
+INSTANTIATE_TEST_SUITE_P(Fp8Formats, Fp8LayoutGraphs, testing::Values(e4m3, e5m2), layoutFormatName);
 
 #    endif
 
