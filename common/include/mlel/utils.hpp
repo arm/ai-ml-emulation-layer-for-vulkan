@@ -56,9 +56,11 @@ FormatStorageBlock getFormatStorageBlock(VkFormat format);
 /// Returns the tensor payload size in bytes.
 size_t getTensorSize(const VkTensorDescriptionARM &description);
 
-// Fill a plane's omitted strides from the other plane's explicit strides.
+#ifdef VK_ARM_tensors2
+// Validate the OCP microscaling value and E8M0 scale layouts and resolve both planes' strides.
 void deriveBlockScaledStrides(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales,
                               std::vector<int64_t> &valueStrides, std::vector<int64_t> &scaleStrides);
+#endif
 
 std::vector<uint32_t> glslToSpirv(const std::string &glsl);
 

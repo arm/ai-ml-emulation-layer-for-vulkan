@@ -11,6 +11,9 @@
 #include "graph_pass_ext_inst.hpp"
 #include "graph_ext_inst_registry.hpp"
 #include "graph_log.hpp"
+#include "graph_tosa_ext_inst.hpp"
+
+#include <spirv/unified1/TOSA.001000.1.h>
 
 /*******************************************************************************
  * GraphPass extended instruction sets
@@ -84,6 +87,24 @@ void GraphPassExtInst::handleGraph(const Graph *graph, const Decoders &decoders)
             throw std::runtime_error("Unregistered extended instruction-set import id " + std::to_string(importId));
         }
         try {
+#ifdef VK_ARM_tensors2
+            const auto isScaled = [this](uint32_t typeId) {
+                const auto *type = context()->get_type_mgr()->GetType(typeId);
+                const auto *tensor = type ? type->AsTensorARM() : nullptr;
+                return tensor && tensor->element_type() && tensor->element_type()->AsTensorScaledBlockARM();
+            };
+            bool scaled = isScaled(opExtInst->type_id());
+            opExtInst->ForEachInId([&](const uint32_t *id) {
+                const auto *operand = context()->get_def_use_mgr()->GetDef(*id);
+                scaled |= operand && operand->type_id() && isScaled(operand->type_id());
+            });
+            if (scaled) {
+                const auto opcode = opExtInst->GetSingleWordInOperand(1);
+                if (imports.at(importId)->importName != tosaSpv1x || opcode != TOSACONV2D) {
+                    throw std::invalid_argument("Block-scaled graph operations require TOSA.1x.1 CONV2D");
+                }
+            }
+#endif
             decoder->second->handleOp(opExtInst.get());
         } catch (const std::bad_alloc &) {
             throw;

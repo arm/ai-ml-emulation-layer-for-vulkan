@@ -85,28 +85,70 @@ size_t getTensorSize(const VkTensorDescriptionARM &description) {
     return getElementCount({description.dimensionCount, description.pDimensions}) / block.elementCount * block.byteSize;
 }
 
+#ifdef VK_ARM_tensors2
 void deriveBlockScaledStrides(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales,
                               std::vector<int64_t> &valueStrides, std::vector<int64_t> &scaleStrides) {
-    const auto block = getFormatStorageBlock(values.format);
-    const auto valueSize = static_cast<int64_t>(block.byteSize);
-    const auto strideRatio = 32 * valueSize / block.elementCount;
-    if (values.pStrides && !scales.pStrides) {
-        scaleStrides.resize(scales.dimensionCount);
-        scaleStrides.back() = 1;
-        for (uint32_t i = 0; i + 1 < scales.dimensionCount; ++i) {
-            scaleStrides[i] = values.pStrides[i] / strideRatio;
+    switch (values.format) {
+    case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM:
+    case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM:
+    case VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM:
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM:
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM:
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM:
+        break;
+    default:
+        throw std::invalid_argument("Unsupported block-scaled value format.");
+    }
+    const auto rank = values.dimensionCount;
+    if (scales.format != VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM || rank == 0 || rank > 6 ||
+        rank != scales.dimensionCount || !values.pDimensions || !scales.pDimensions) {
+        throw std::invalid_argument("Incompatible block-scaled tensor planes.");
+    }
+    if ((values.usage | scales.usage) & VK_TENSOR_USAGE_IMAGE_ALIASING_BIT_ARM) {
+        throw std::runtime_error("Block-scaled tensor image aliasing is not supported.");
+    }
+
+    valueStrides.resize(rank);
+    scaleStrides.resize(rank);
+    constexpr int64_t blockSize = 32;
+    const auto storage = getFormatStorageBlock(values.format);
+    // Each outer value stride covers one block of logical values per scale byte.
+    const int64_t bytesPerScale = blockSize / storage.elementCount * storage.byteSize;
+    constexpr auto maxPlaneSize =
+        std::min<uint64_t>(std::numeric_limits<int64_t>::max(), std::numeric_limits<size_t>::max());
+    const int64_t maxScaleSize = static_cast<int64_t>(maxPlaneSize) / bytesPerScale;
+    int64_t scaleSpan = 1;
+    for (auto axis = rank; axis-- > 0;) {
+        const bool innermost = axis == rank - 1;
+        const int64_t blockExtent = innermost ? blockSize : 1;
+        const auto valueCount = values.pDimensions[axis];
+        const auto scaleCount = scales.pDimensions[axis];
+        if (valueCount <= 0 || valueCount % blockExtent != 0 || valueCount / blockExtent != scaleCount) {
+            throw std::invalid_argument("Incompatible block-scaled tensor plane dimensions.");
         }
-    } else if (!values.pStrides && scales.pStrides) {
-        valueStrides.resize(values.dimensionCount);
-        valueStrides.back() = valueSize;
-        for (uint32_t i = 0; i + 1 < values.dimensionCount; ++i) {
-            if (scales.pStrides[i] > std::numeric_limits<int64_t>::max() / strideRatio) {
-                throw std::invalid_argument("Block-scaled tensor stride is too large.");
-            }
-            valueStrides[i] = scales.pStrides[i] * strideRatio;
+
+        const int64_t strideRatio = innermost ? storage.byteSize : bytesPerScale;
+        int64_t scaleStride = scaleSpan;
+        if (scales.pStrides) {
+            scaleStride = scales.pStrides[axis];
+        } else if (values.pStrides) {
+            scaleStride = values.pStrides[axis] / strideRatio;
+        }
+        if (scaleStride < scaleSpan || (innermost && scaleStride != 1)) {
+            throw std::invalid_argument("Overlapping or noncontiguous block-scaled tensor strides.");
+        }
+        if (scaleStride > maxScaleSize / scaleCount) {
+            throw std::invalid_argument("Block-scaled tensor layout size overflows.");
+        }
+        scaleSpan = scaleStride * scaleCount;
+        scaleStrides[axis] = scaleStride;
+        valueStrides[axis] = scaleStride * strideRatio;
+        if (values.pStrides && values.pStrides[axis] != valueStrides[axis]) {
+            throw std::invalid_argument("Incompatible block-scaled tensor plane strides.");
         }
     }
 }
+#endif
 
 std::vector<uint32_t> glslToSpirv(const std::string &glsl) {
     class Finally {
