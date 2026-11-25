@@ -813,21 +813,31 @@ void GraphTosaExtInst::handleReshape(const Instruction *opExtInst, const std::st
 
 void GraphTosaExtInst::handleResize(const Instruction *opExtInst, const std::string &debugName) const {
     // OpExtInst <result id> <OpExtInstImport id> RESIZE mode input scale offset border
-    assert(opExtInst->NumInOperands() == 7);
+    if (opExtInst->NumInOperands() != 7) {
+        throw std::invalid_argument("RESIZE requires mode, input, scale, offset and border operands");
+    }
 
     const auto &resultId = opExtInst->result_id();
-    const auto &mode = context.getConstScalar<uint32_t>(opExtInst->GetInOperand(2));
+    const auto &modeId = opExtInst->GetInOperand(2);
     const auto &inputId = opExtInst->GetInOperand(3);
-    const auto &scale = context.getConstVector<int32_t>(opExtInst->GetInOperand(4));
-    const auto &offset = context.getConstVector<int32_t>(opExtInst->GetInOperand(5));
-    const auto &border = context.getConstVector<int32_t>(opExtInst->GetInOperand(6));
+    const auto input = context.getTensor(inputId);
+    const auto output = context.getTensor(*opExtInst);
+    const bool blockScaled = isBlockScaled(*input) || isBlockScaled(*output);
+    const auto mode = blockScaled ? context.getIntegerConstScalar<uint32_t>(modeId, "RESIZE mode")
+                                  : context.getConstScalar<uint32_t>(modeId);
+    const auto decodeParameter = [&](const Operand &operand, std::string_view name) {
+        return blockScaled ? context.getIntegerConstVector<int32_t>(operand, name)
+                           : context.getConstVector<int32_t>(operand);
+    };
+    const auto scale = decodeParameter(opExtInst->GetInOperand(4), "RESIZE scale");
+    const auto offset = decodeParameter(opExtInst->GetInOperand(5), "RESIZE offset");
+    const auto border = decodeParameter(opExtInst->GetInOperand(6), "RESIZE border");
 
     graphLog(Severity::Info) << "OpExtInst result=%" << resultId << ',' << debugName << ", scale=" << scale
                              << ", offset=" << offset << ", border=" << border << ", mode=" << mode << ", input=%"
                              << inputId.AsId() << std::endl;
 
-    context.pipeline().makeResize(context.getTensor(inputId), context.getTensor(*opExtInst), scale, offset, border,
-                                  mode, debugName);
+    context.pipeline().makeResize(input, output, scale, offset, border, mode, debugName);
 }
 
 void GraphTosaExtInst::handleReverse(const Instruction *opExtInst, const std::string &debugName) const {

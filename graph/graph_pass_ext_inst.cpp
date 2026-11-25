@@ -101,13 +101,14 @@ void GraphPassExtInst::handleGraph(const Graph *graph, const Decoders &decoders)
                 scaled |= operand && operand->type_id() && isScaled(operand->type_id());
             });
             if (scaled) {
-                constexpr std::array<uint32_t, 3> blockScaledTosaOpcodes{TOSACONV2D, TOSACONCAT, TOSARESHAPE};
+                constexpr std::array<uint32_t, 4> blockScaledTosaOpcodes{TOSACONV2D, TOSACONCAT, TOSARESHAPE,
+                                                                         TOSARESIZE};
                 const auto opcode = opExtInst->GetSingleWordInOperand(1);
                 const auto supportedOpcode = std::find(blockScaledTosaOpcodes.begin(), blockScaledTosaOpcodes.end(),
                                                        opcode) != blockScaledTosaOpcodes.end();
                 if (imports.at(importId)->importName != tosaSpv1x || !supportedOpcode) {
-                    throw std::invalid_argument(
-                        "Block-scaled graph operations require TOSA.1x.1 CONV2D, CONCAT or RESHAPE");
+                    throw std::invalid_argument("Block-scaled graph operations require TOSA.1x.1 CONV2D, CONCAT, "
+                                                "RESHAPE or nearest RESIZE");
                 }
             }
 #endif

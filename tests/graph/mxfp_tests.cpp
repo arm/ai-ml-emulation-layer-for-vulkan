@@ -681,6 +681,113 @@ OpGraphEndARM
         operands.clear();
     }
 }
+
+TEST_F(MxGraphs, ResizeCopiesNearestValuesAndScales) {
+    constexpr size_t inputHeight = 2;
+    constexpr size_t inputWidth = 3;
+    constexpr size_t channels = 64;
+    constexpr size_t blocksPerPixel = channels / 32;
+    constexpr uint8_t firstScale = 120;
+    // Scale {2, 1, 3, 2}, offset {-1, 1} and border {1, 1} exercise ties and edge clamping.
+    constexpr std::array<size_t, 5> sourceRows{0, 0, 1, 1, 1};
+    constexpr std::array<size_t, 4> sourceColumns{0, 1, 2, 2};
+    auto &input = tensor(e4m3, {1, inputHeight, inputWidth, channels}, true, 32);
+    auto &output = tensor(e4m3, {1, sourceRows.size(), sourceColumns.size(), channels}, true, 64);
+    for (size_t i = 0; i < inputHeight * inputWidth * channels; ++i) {
+        input.element<uint8_t>(0, i) = static_cast<uint8_t>(1 + i % (firstScale - 1));
+    }
+    for (size_t i = 0; i < inputHeight * inputWidth * blocksPerPixel; ++i) {
+        input.element<uint8_t>(1, i) = static_cast<uint8_t>(firstScale + i);
+    }
+
+    const std::array bindings{&input, &output};
+    const std::string source = R"(
+OpCapability Shader
+OpCapability GraphARM
+OpCapability TensorsARM
+OpCapability TensorsBlockScaledARM
+OpCapability Float8EXT
+OpCapability Float8UnsignedE8M0EXT
+OpExtension "SPV_ARM_graph"
+OpExtension "SPV_ARM_tensors"
+OpExtension "SPV_ARM_tensors_block_scaled"
+OpExtension "SPV_EXT_float8"
+OpExtension "SPV_EXT_ocp_microscaling_types"
+%tosa = OpExtInstImport "TOSA.1x.1"
+OpMemoryModel Logical GLSL450
+OpDecorate %input_var DescriptorSet 0
+OpDecorate %input_var Binding 0
+OpDecorate %output_var DescriptorSet 0
+OpDecorate %output_var Binding 1
+%u32 = OpTypeInt 32 0
+%i32 = OpTypeInt 32 1
+%u0 = OpConstant %u32 0
+%u1 = OpConstant %u32 1
+%u2 = OpConstant %u32 2
+%u3 = OpConstant %u32 3
+%u4 = OpConstant %u32 4
+%u5 = OpConstant %u32 5
+%u32val = OpConstant %u32 32
+%u64val = OpConstant %u32 64
+%i_minus1 = OpConstant %i32 -1
+%i1 = OpConstant %i32 1
+%i2 = OpConstant %i32 2
+%i3 = OpConstant %i32 3
+%e4 = OpTypeFloat 8 Float8E4M3EXT
+%e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%array1 = OpTypeArray %u32 %u1
+%array4 = OpTypeArray %u32 %u4
+%block = OpConstantComposite %array1 %u32val
+%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
+%input_shape = OpConstantComposite %array4 %u1 %u2 %u3 %u64val
+%output_shape = OpConstantComposite %array4 %u1 %u5 %u4 %u64val
+%scale_shape = OpConstantComposite %array1 %u4
+%offset_shape = OpConstantComposite %array1 %u2
+%input_type = OpTypeTensorARM %mx_e4 %u4 %input_shape
+%output_type = OpTypeTensorARM %mx_e4 %u4 %output_shape
+%scale_type = OpTypeTensorARM %i32 %u1 %scale_shape
+%offset_type = OpTypeTensorARM %i32 %u1 %offset_shape
+%scale = OpConstantComposite %scale_type %i2 %i1 %i3 %i2
+%offset = OpConstantComposite %offset_type %i_minus1 %i1
+%border = OpConstantComposite %offset_type %i1 %i1
+%input_ptr = OpTypePointer UniformConstant %input_type
+%output_ptr = OpTypePointer UniformConstant %output_type
+%input_var = OpVariable %input_ptr UniformConstant
+%output_var = OpVariable %output_ptr UniformConstant
+%graph_type = OpTypeGraphARM 1 %input_type %output_type
+OpGraphEntryPointARM %graph "main" %input_var %output_var
+%graph = OpGraphARM %graph_type
+%input = OpGraphInputARM %input_type %u0
+%result = OpExtInst %output_type %tosa RESIZE %u1 %input %scale %offset %border
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+
+    for (size_t y = 0; y < sourceRows.size(); ++y) {
+        for (size_t x = 0; x < sourceColumns.size(); ++x) {
+            SCOPED_TRACE(testing::Message() << "output pixel (" << y << ", " << x << ")");
+            const auto inputPixel = sourceRows[y] * inputWidth + sourceColumns[x];
+            const auto outputPixel = y * sourceColumns.size() + x;
+            for (size_t c = 0; c < channels; ++c) {
+                EXPECT_EQ(output.element<uint8_t>(0, outputPixel * channels + c),
+                          input.element<uint8_t>(0, inputPixel * channels + c))
+                    << "channel " << c;
+            }
+            for (size_t block = 0; block < blocksPerPixel; ++block) {
+                EXPECT_EQ(output.element<uint8_t>(1, outputPixel * blocksPerPixel + block),
+                          input.element<uint8_t>(1, inputPixel * blocksPerPixel + block))
+                    << "scale block " << block;
+            }
+        }
+    }
+
+    auto malformed = source;
+    const auto at = malformed.find("RESIZE %u1");
+    ASSERT_NE(at, std::string::npos);
+    malformed.replace(at, std::strlen("RESIZE %u1"), "RESIZE %u2");
+    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "MXFP8 RESIZE requires nearest mode");
+}
 #    endif
 
 TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {

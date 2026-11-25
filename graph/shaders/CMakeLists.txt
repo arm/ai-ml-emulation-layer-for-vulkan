@@ -13,7 +13,7 @@ if(VMEL_TESTS_ENABLE AND VMEL_ENABLE_TOSA_1X)
     list(APPEND SOURCES_GRAPH_OP "${PROJECT_SOURCE_DIR}/tests/shader/access_mxfp.comp")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/(concat|reshape)_mxfp\\.comp$")
+    list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/(concat|reshape|resize)_mxfp\\.comp$")
 endif()
 if(NOT VMEL_ENABLE_TOSA_1X)
     # Scaled graph inputs and constants can use reshape_mxfp without a TOSA import.

@@ -905,7 +905,8 @@ TEST(TensorSpirvLowering, LowersConvolutionPoolingAndResizeVariants) {
         const auto family = std::find_if(families.begin(), families.end(), [shaderName = name](const auto &entry) {
             return shaderName.rfind(entry.first, 0) == 0;
         });
-        if (family == families.end()) {
+        // MXFP variants access raw planes and do not use TensorCompute instructions.
+        if (family == families.end() || name.find("_mxfp") != std::string::npos) {
             continue;
         }
         SCOPED_TRACE(name);

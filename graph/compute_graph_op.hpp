@@ -895,6 +895,9 @@ class Resize : public ComputePipeline {
                                    VkFormat outputFormat);
 
   private:
+    static SpirvBinary selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                   const TensorDescriptor &output);
+
     struct PushConstant {
         int32_t scale[4];
         int32_t offset[2];

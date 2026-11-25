@@ -583,7 +583,22 @@ SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
 On non-Darwin builds, the experimental import also supports block-scaled
-`CONCAT` and `RESHAPE` with FP8 or MXINT8 values and E8M0 scales.
+`CONCAT` and `RESHAPE` with FP8 or MXINT8 values and E8M0 scales. Nearest
+`RESIZE` supports FP8 E4M3 or E5M2 values with E8M0 scales. Inputs and outputs
+must use the same value format, with complete blocks of 32 values along the
+innermost dimension and matching value/scale planes.
+These operations preserve the raw values and their source scales.
+
+- `CONCAT` appends complete value blocks and their scales along the last or an
+  outer axis.
+- `RESHAPE` preserves the number and order of value blocks and scales. For
+  example, reshaping `[2,32]` to `[1,64]` preserves both source scales.
+- Nearest `RESIZE` copies the selected source values and scales in NHWC layout,
+  preserving the batch and channel dimensions.
+
+Layout operations support block-scaled graph inputs, outputs and intermediates.
+Scaled bilinear `RESIZE` is unsupported. Invalid formats or block groupings are
+rejected during graph-pipeline creation.
 
 Supplying optional operands to `CAST`, `GATHER` or `SCATTER` is unsupported,
 including explicitly supplied defaults. These forms, unknown operation

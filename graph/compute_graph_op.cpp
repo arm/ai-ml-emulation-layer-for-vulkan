@@ -144,6 +144,44 @@ void validateConcatSlice(const TensorDescriptor &input, const TensorDescriptor &
     }
 }
 
+void validateResize(const TensorDescriptor &input, const TensorDescriptor &output, const std::vector<int32_t> &scale,
+                    const std::vector<int32_t> &offset, const std::vector<int32_t> &border, uint32_t mode) {
+    if (scale.size() != 4 || offset.size() != 2 || border.size() != 2) {
+        throw std::invalid_argument("RESIZE requires scale[4], offset[2] and border[2]");
+    }
+    validateMxLayoutPair(input, output);
+    if (!input.getBlockScaling()) {
+        return;
+    }
+    if (!isFp8ValueFormat(input.getFormat())) {
+        throw std::invalid_argument("Block-scaled RESIZE requires FP8 E4M3 or E5M2 values");
+    }
+    const auto &inputShape = input.getDimensions();
+    const auto &outputShape = output.getDimensions();
+    if (mode != 1 || inputShape.size() != 4 || outputShape.size() != 4 || inputShape[0] != outputShape[0] ||
+        inputShape[3] != outputShape[3]) {
+        throw std::invalid_argument("MXFP8 RESIZE requires nearest mode and matching NHWC batch/channel dimensions");
+    }
+    if (inputShape.back() % ocpMicroscalingBlockSize != 0) {
+        throw std::invalid_argument("MXFP8 RESIZE requires channel dimensions to be multiples of 32");
+    }
+    for (size_t axis = 0; axis < 2; ++axis) {
+        const int64_t numerator = scale[2 * axis];
+        const int64_t denominator = scale[(2 * axis) + 1];
+        const int64_t start = offset[axis];
+        const int64_t end = border[axis];
+        if (numerator <= 0 || numerator > 2048 || denominator <= 0 || denominator >= 16 * numerator ||
+            start < -numerator || start >= 16 * numerator || end < -16 * numerator || end >= numerator ||
+            inputShape[axis + 1] >= 16384 || outputShape[axis + 1] >= 16384) {
+            throw std::invalid_argument("Invalid MXFP8 RESIZE scale, offset, border or spatial dimensions");
+        }
+        const int64_t scaledSize = ((inputShape[axis + 1] - 1) * numerator) - start + end;
+        if (scaledSize % denominator != 0 || outputShape[axis + 1] != scaledSize / denominator + 1) {
+            throw std::invalid_argument("MXFP8 RESIZE output shape does not match scale, offset and border");
+        }
+    }
+}
+
 } // namespace
 
 namespace graph_op {
@@ -1710,8 +1748,7 @@ Resize::Resize(const std::shared_ptr<VULKAN_HPP_NAMESPACE::detail::DispatchLoade
                const std::vector<int32_t> &_offset, const std::vector<int32_t> &_border, const uint32_t _mode,
                const std::string &debugName)
     : ComputePipeline(_loader, _device, createDescriptorMap(_input, _output), {&pushConstant, sizeof(pushConstant)},
-                      _pipelineCache, createSpirv(_pipelineCache, _input->getFormat(), _output->getFormat()),
-                      debugName),
+                      _pipelineCache, selectSpirv(_pipelineCache, *_input, *_output), debugName),
       pushConstant{createPushConstant(_scale, _offset, _border, _mode)} {}
 
 Resize::PushConstant Resize::createPushConstant(const std::vector<int32_t> &scale, const std::vector<int32_t> &offset,
@@ -1754,6 +1791,14 @@ SpirvBinary Resize::createSpirv(const std::shared_ptr<PipelineCache> &_pipelineC
     const auto *outType = getTosaArithmeticTypeInfo(outputFormat, IntegerInterpretation::Signed);
 
     return _pipelineCache->lookup(shaderName, {inType->glslType, outType->glslType});
+}
+
+SpirvBinary Resize::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                const TensorDescriptor &output) {
+    if (isBlockScaled(input) || isBlockScaled(output)) {
+        return pipelineCache->lookup("resize_mxfp", {});
+    }
+    return createSpirv(pipelineCache, input.getFormat(), output.getFormat());
 }
 
 /*******************************************************************************
@@ -2856,6 +2901,7 @@ void GraphPipeline::makeResize(const std::shared_ptr<TensorDescriptor> &input,
                                const std::shared_ptr<TensorDescriptor> &output, const std::vector<int32_t> &scale,
                                const std::vector<int32_t> &offset, const std::vector<int32_t> &border,
                                const uint32_t mode, const std::string &debugName) {
+    validateResize(*input, *output, scale, offset, border, mode);
     makePipeline<Resize>(input, output, scale, offset, border, mode, debugName);
 }
 
