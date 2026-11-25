@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -156,42 +157,43 @@ TEST(TensorSpirvLowering, RemovesUnusedTensorDeclarations) {
     }
 }
 
-TEST(TensorSpirvLowering, LowersDirectScalarTypesAndRanksWithStorageBuffer) {
-    for (const std::string element : {"int8_t", "uint8_t", "int16_t", "uint16_t", "int", "uint", "int64_t", "uint64_t",
-                                      "float16_t", "float", "bool"}) {
-        for (uint32_t rank = 1; rank <= 6; ++rank) {
-            SCOPED_TRACE(element + " rank " + std::to_string(rank));
-            std::string shader = R"(
+class TensorSpirvLoweringScalarAccess : public testing::TestWithParam<std::tuple<std::string, uint32_t>> {};
+
+TEST_P(TensorSpirvLoweringScalarAccess, LowersDirectScalarTypeAndRankWithStorageBuffer) {
+    const auto &[element, rank] = GetParam();
+    std::string shader = R"(
 #version 460
 #extension GL_ARM_tensors : require
 #extension GL_EXT_shader_explicit_arithmetic_types : require
 layout(local_size_x = 1) in;
 )";
-            shader +=
-                "layout(set = 0, binding = 0) uniform tensorARM<" + element + ", " + std::to_string(rank) + "> data;\n";
-            shader += R"(
+    shader += "layout(set = 0, binding = 0) uniform tensorARM<" + element + ", " + std::to_string(rank) + "> data;\n";
+    shader += R"(
 layout(set = 0, binding = 1, std430) buffer Results { uint values[]; } results;
 void main() {
 )";
-            shader += "uint coords[" + std::to_string(rank) + "];\n";
-            for (uint32_t axis = 0; axis < rank; ++axis) {
-                const auto index = std::to_string(axis);
-                shader.append("results.values[")
-                    .append(index)
-                    .append("] = tensorSizeARM(data, ")
-                    .append(index)
-                    .append(");\n");
-                shader.append("coords[").append(index).append("] = results.values[").append(index).append("] - 1;\n");
-            }
-            shader += element + " value;\ntensorReadARM(data, coords, value);\n";
-            shader += "tensorWriteARM(data, coords, value);\n}\n";
-            const auto input = utils::glslToSpirv(shader);
-            ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(input));
-            auto spirv = input;
-            ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
-        }
+    shader += "uint coords[" + std::to_string(rank) + "];\n";
+    for (uint32_t axis = 0; axis < rank; ++axis) {
+        const auto index = std::to_string(axis);
+        shader.append("results.values[").append(index).append("] = tensorSizeARM(data, ").append(index).append(");\n");
+        shader.append("coords[").append(index).append("] = results.values[").append(index).append("] - 1;\n");
     }
+    shader += element + " value;\ntensorReadARM(data, coords, value);\n";
+    shader += "tensorWriteARM(data, coords, value);\n}\n";
+    const auto input = utils::glslToSpirv(shader);
+    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(input));
+    auto spirv = input;
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
 }
+
+INSTANTIATE_TEST_SUITE_P(ScalarTypesAndRanks, TensorSpirvLoweringScalarAccess,
+                         testing::Combine(testing::Values("int8_t", "uint8_t", "int16_t", "uint16_t", "int", "uint",
+                                                          "int64_t", "uint64_t", "float16_t", "float", "bool"),
+                                          testing::Values(1u, 2u, 3u, 4u, 5u, 6u)),
+                         [](const auto &info) {
+                             return std::string{std::get<0>(info.param)} + "_Rank" +
+                                    std::to_string(std::get<1>(info.param));
+                         });
 
 TEST(TensorSpirvLowering, KeepsTensorAccessRestrictionsOffDescriptorBuffers) {
     for (const auto &[decoration, access] : std::vector<std::pair<std::string, std::string>>{
@@ -452,39 +454,53 @@ TEST(TensorSpirvLowering, LowersBooleanCastAndLayoutVariants) {
     }
 }
 
-TEST(TensorSpirvLowering, LowersBroadcastAndElementwiseVariants) {
-    std::map<std::string_view, size_t> families{{"elementwise_unary_", 0},
-                                                {"elementwise_binary_", 0},
-                                                {"mul_", 0},
-                                                {"arithmetic_right_shift_", 0},
-                                                {"select_", 0}};
+constexpr std::string_view broadcastAndElementwiseFamilies[] = {"elementwise_unary_", "elementwise_binary_", "mul_",
+                                                                "arithmetic_right_shift_", "select_"};
+
+std::vector<std::string> broadcastAndElementwiseVariants() {
+    std::vector<std::string> variants;
     for (const auto &[name, module] : compute::precompiledSpirvModules) {
-        const auto family = std::find_if(families.begin(), families.end(), [shaderName = name](const auto &entry) {
-            return shaderName.rfind(entry.first, 0) == 0;
-        });
-        if (family == families.end()) {
-            continue;
-        }
-        SCOPED_TRACE(name);
-        const auto &[words, size] = module;
-        const std::vector<uint32_t> input(words, words + size);
-        auto spirv = input;
-        ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
-        EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));
-        for (const uint32_t rank : {1u, 3u, 6u}) {
-            SCOPED_TRACE(rank);
-            std::unordered_map<uint32_t, std::vector<uint32_t>> values{{0, {rank}}};
-            if (family->first != "elementwise_unary_" && family->first != "select_") {
-                values.emplace(1, std::vector<uint32_t>{rank});
+        for (const auto family : broadcastAndElementwiseFamilies) {
+            if (name.rfind(family, 0) == 0) {
+                variants.emplace_back(name);
+                break;
             }
-            ASSERT_NO_FATAL_FAILURE(expectSpecialized(spirv, values));
         }
-        ++family->second;
     }
-    for (const auto &[name, variants] : families) {
-        EXPECT_GT(variants, 0u) << name;
+    return variants;
+}
+
+TEST(TensorSpirvLowering, CoversBroadcastAndElementwiseFamilies) {
+    const auto variants = broadcastAndElementwiseVariants();
+    for (const auto family : broadcastAndElementwiseFamilies) {
+        EXPECT_TRUE(std::any_of(variants.begin(), variants.end(), [family](const auto &name) {
+            return name.rfind(family, 0) == 0;
+        })) << family;
     }
 }
+
+class TensorSpirvLoweringBroadcastAndElementwise : public testing::TestWithParam<std::string> {};
+
+TEST_P(TensorSpirvLoweringBroadcastAndElementwise, LowersVariant) {
+    const auto &name = GetParam();
+    const auto &[words, size] = compute::precompiledSpirvModules.at(name);
+    const std::vector<uint32_t> input(words, words + size);
+    auto spirv = input;
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+    EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));
+    for (const uint32_t rank : {1u, 3u, 6u}) {
+        SCOPED_TRACE(rank);
+        std::unordered_map<uint32_t, std::vector<uint32_t>> values{{0, {rank}}};
+        if (name.rfind("elementwise_unary_", 0) != 0 && name.rfind("select_", 0) != 0) {
+            values.emplace(1, std::vector<uint32_t>{rank});
+        }
+        ASSERT_NO_FATAL_FAILURE(expectSpecialized(spirv, values));
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(ShaderVariants, TensorSpirvLoweringBroadcastAndElementwise,
+                         testing::ValuesIn(broadcastAndElementwiseVariants()),
+                         [](const auto &info) { return info.param; });
 
 TEST(TensorSpirvLowering, LowersSideTensorAndReductionVariants) {
     std::map<std::string_view, size_t> families{{"rescale_", 0},

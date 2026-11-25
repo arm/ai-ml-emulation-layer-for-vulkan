@@ -147,7 +147,8 @@ if(NOT APPLE)
 endif()
 
 # CPU suites do not require process isolation. List single-case suites too so
-# future cases automatically share the same process.
+# future cases automatically share the same process. TensorSpirvLowering stays
+# individually scheduled so its expensive lowering checks can run in parallel.
 set(MLEL_CPU_GROUPED_SUITES
     MLEmulationLayerLog
     MLEmulationLayerFloat
@@ -158,7 +159,6 @@ set(MLEL_CPU_GROUPED_SUITES
     TensorDescriptors
     TensorARM
     TensorShape
-    TensorSpirvLowering
     PipelineCache
     PipelineCache/PrecompiledShader)
 
