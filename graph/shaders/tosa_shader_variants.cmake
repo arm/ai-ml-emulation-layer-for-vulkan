@@ -222,7 +222,7 @@ get_property(TOSA_CASES DIRECTORY PROPERTY MLEL_TOSA_SHADER_CASES)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tosa_shader_cases.hpp.inc" CONTENT "${TOSA_CASES}" @ONLY)
 
 # Layout operations copy raw value/scale pairs for either FP8 encoding.
-foreach(OPERATION IN ITEMS concat)
+foreach(OPERATION IN ITEMS concat reshape)
     if(TARGET mlel_generate_shader_${OPERATION}_mxfp.comp)
         set(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${OPERATION}_mxfp.spv")
         mlel_generate_glsl(INPUT "${CMAKE_CURRENT_BINARY_DIR}/${OPERATION}_mxfp.comp" OUTPUT "${OUTPUT}"

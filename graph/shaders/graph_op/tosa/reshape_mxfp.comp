@@ -1,0 +1,23 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+layout(local_size_x = %warpX%) in;
+
+layout(constant_id = 0) const uint32_t RANK_IN = RANK_MAX;
+layout(constant_id = 1) const uint32_t RANK_OUT = RANK_MAX;
+
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { MxDescriptor outputMx; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
+
+void main() {
+    uint64_t linearIndex = mxfp_invocation_index(gl_WorkGroupSize.x);
+    uint inputIndex[6];
+    uint outputIndex[6];
+    if (!tensor_plane_index(inputMx.values, RANK_IN, linearIndex, inputIndex) ||
+        !tensor_plane_index(outputMx.values, RANK_OUT, linearIndex, outputIndex)) {
+        return;
+    }
+    copy_mxfp8(inputMx, outputMx, inputIndex, RANK_IN, outputIndex, RANK_OUT);
+}
