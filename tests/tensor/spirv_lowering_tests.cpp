@@ -144,6 +144,21 @@ TEST(TensorSpirvLowering, LowersTensorTypeAndEachScalarAccess) {
     }
 }
 
+TEST(TensorSpirvLowering, RejectsUnsupportedTensorCopies) {
+    for (const auto *copy : {"%copy = OpCopyObject %tensor %loaded", "%copy = OpCopyObject %pointer %data"}) {
+        SCOPED_TRACE(copy);
+        // The fixture is valid SPIR-V, but copying tensor values or pointers is
+        // unsupported. Rejection must return a diagnostic rather than terminate.
+        auto spirv = tensorShader(copy);
+        bool loweredTensorCompute = true;
+        std::string diagnostic;
+        EXPECT_FALSE(lowerTensorSpirv(spirv, loweredTensorCompute, captureDiagnostic(diagnostic)));
+        EXPECT_FALSE(loweredTensorCompute);
+        EXPECT_TRUE(spirv.empty());
+        EXPECT_NE(diagnostic.find("Unsupported TensorARM use: OpCopyObject"), std::string::npos) << diagnostic;
+    }
+}
+
 TEST(TensorSpirvLowering, RemovesUnusedTensorDeclarations) {
     for (const std::string capability :
          {"", "OpCapability TensorsARM\n",

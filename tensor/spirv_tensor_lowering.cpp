@@ -16,7 +16,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -24,58 +23,6 @@ namespace mlsdk::el::layer {
 namespace {
 
 using namespace tensor_spirv;
-
-class TensorLoweringPass final : public spvtools::opt::Pass {
-  public:
-    explicit TensorLoweringPass(bool &loweredTensorCompute) : loweredTensorCompute(loweredTensorCompute) {}
-    const char *name() const override { return "tensor-lowering"; }
-
-  private:
-    Status Process() override;
-
-    bool &loweredTensorCompute;
-};
-
-bool isTensorAccess(spv::Op opcode) {
-    return opcode == spv::Op::OpTensorReadARM || opcode == spv::Op::OpTensorWriteARM ||
-           opcode == spv::Op::OpTensorQuerySizeARM;
-}
-
-Instruction &definition(IRContext &context, uint32_t id) {
-    auto *inst = context.get_def_use_mgr()->GetDef(id);
-    if (!inst) {
-        throw std::invalid_argument("Undefined TensorARM operand " + std::to_string(id));
-    }
-    return *inst;
-}
-
-std::optional<uint64_t> integerConstant(IRContext &context, uint32_t id) {
-    const auto &inst = definition(context, id);
-    if (definition(context, inst.type_id()).opcode() != spv::Op::OpTypeInt) {
-        throw std::invalid_argument("Expected an integer TensorARM operand");
-    }
-    if (inst.opcode() == spv::Op::OpConstantNull) {
-        return 0;
-    }
-    if (inst.opcode() == spv::Op::OpSpecConstant || inst.opcode() == spv::Op::OpSpecConstantOp) {
-        return std::nullopt;
-    }
-    if (inst.opcode() != spv::Op::OpConstant) {
-        throw std::invalid_argument("Expected a constant TensorARM operand");
-    }
-    const auto &words = inst.GetInOperand(0).words;
-    return uint64_t(words[0]) | (words.size() == 2 ? uint64_t(words[1]) << 32 : 0);
-}
-
-void requireUses(IRContext &context, uint32_t id, std::initializer_list<spv::Op> supported) {
-    context.get_def_use_mgr()->ForEachUser(id, [&](Instruction *user) {
-        const auto opcode = user->opcode();
-        if (opcode != spv::Op::OpName && opcode != spv::Op::OpDecorate &&
-            std::find(supported.begin(), supported.end(), opcode) == supported.end()) {
-            throw std::runtime_error(std::string("Unsupported TensorARM use: Op") + spvOpcodeString(uint32_t(opcode)));
-        }
-    });
-}
 
 struct TensorModule {
     std::map<uint32_t, TensorType> types;
@@ -85,74 +32,180 @@ struct TensorModule {
     std::vector<std::pair<Instruction *, TensorType>> accesses;
 };
 
-TensorModule collectTensors(IRContext &context) {
-    TensorModule tensors;
+class TensorLoweringPass final : public spvtools::opt::Pass {
+  public:
+    explicit TensorLoweringPass(bool &loweredTensorCompute) : loweredTensorCompute(loweredTensorCompute) {}
+    const char *name() const override { return "tensor-lowering"; }
+
+  private:
+    Status Process() override;
+
+    bool reportError(const std::string &message);
+    Instruction *definition(uint32_t id);
+    // Success with no literal value denotes a specialization constant, not an error.
+    bool integerConstant(uint32_t id, std::optional<uint64_t> &value);
+    bool requireUses(uint32_t id, std::initializer_list<spv::Op> supported);
+    bool collectTensors(TensorModule &tensors);
+    bool transformInterfaces(AccessState &state, const TensorModule &tensors);
+    bool lowerAccesses(AccessState &state, const TensorModule &tensors);
+    bool removeTensorDeclarations(const TensorModule &tensors);
+
+    bool &loweredTensorCompute;
+};
+
+bool isTensorAccess(spv::Op opcode) {
+    return opcode == spv::Op::OpTensorReadARM || opcode == spv::Op::OpTensorWriteARM ||
+           opcode == spv::Op::OpTensorQuerySizeARM;
+}
+
+bool TensorLoweringPass::reportError(const std::string &message) {
+    if (consumer()) {
+        consumer()(SPV_MSG_ERROR, nullptr, {}, message.c_str());
+    }
+    return false;
+}
+
+Instruction *TensorLoweringPass::definition(uint32_t id) {
+    auto *inst = context()->get_def_use_mgr()->GetDef(id);
+    if (!inst) {
+        reportError("Malformed SPIR-V: Undefined TensorARM operand " + std::to_string(id));
+    }
+    return inst;
+}
+
+bool TensorLoweringPass::integerConstant(uint32_t id, std::optional<uint64_t> &value) {
+    const auto *inst = definition(id);
+    if (!inst) {
+        return false;
+    }
+    const auto *type = definition(inst->type_id());
+    if (!type) {
+        return false;
+    }
+    if (type->opcode() != spv::Op::OpTypeInt) {
+        return reportError("Malformed SPIR-V: Expected an integer TensorARM operand");
+    }
+    if (inst->opcode() == spv::Op::OpConstantNull) {
+        value = 0;
+        return true;
+    }
+    if (inst->opcode() == spv::Op::OpSpecConstant || inst->opcode() == spv::Op::OpSpecConstantOp) {
+        value.reset();
+        return true;
+    }
+    if (inst->opcode() != spv::Op::OpConstant) {
+        return reportError("Malformed SPIR-V: Expected a constant TensorARM operand");
+    }
+    const auto &words = inst->GetInOperand(0).words;
+    value = uint64_t(words[0]) | (words.size() == 2 ? uint64_t(words[1]) << 32 : 0);
+    return true;
+}
+
+bool TensorLoweringPass::requireUses(uint32_t id, std::initializer_list<spv::Op> supported) {
+    return context()->get_def_use_mgr()->WhileEachUser(id, [&](Instruction *user) {
+        const auto opcode = user->opcode();
+        if (opcode != spv::Op::OpName && opcode != spv::Op::OpDecorate &&
+            std::find(supported.begin(), supported.end(), opcode) == supported.end()) {
+            return reportError(std::string("Unsupported TensorARM use: Op") + spvOpcodeString(uint32_t(opcode)));
+        }
+        return true;
+    });
+}
+
+bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
+    auto &context = *this->context();
     for (auto &inst : context.types_values()) {
         if (inst.opcode() != spv::Op::OpTypeTensorARM) {
             continue;
         }
         if (inst.NumInOperands() != 2) {
-            throw std::runtime_error("TensorARM types require an element type and rank");
+            return reportError("TensorARM types require an element type and rank");
         }
         const auto rankId = inst.GetSingleWordInOperand(1);
-        const auto rank = integerConstant(context, rankId);
+        std::optional<uint64_t> rank;
+        if (!integerConstant(rankId, rank)) {
+            return false;
+        }
         if (rank && (*rank == 0 || *rank > maxTensorRank)) {
-            throw std::runtime_error("TensorARM rank must be between 1 and 6");
+            return reportError("TensorARM rank must be between 1 and 6");
         }
         const auto element = inst.GetSingleWordInOperand(0);
-        const auto &elementType = definition(context, element);
-        if (elementType.opcode() != spv::Op::OpTypeInt && elementType.opcode() != spv::Op::OpTypeFloat &&
-            elementType.opcode() != spv::Op::OpTypeBool) {
-            throw std::runtime_error("Unsupported TensorARM scalar storage type");
+        const auto *elementType = definition(element);
+        if (!elementType) {
+            return false;
+        }
+        if (elementType->opcode() != spv::Op::OpTypeInt && elementType->opcode() != spv::Op::OpTypeFloat &&
+            elementType->opcode() != spv::Op::OpTypeBool) {
+            return reportError("Unsupported TensorARM scalar storage type");
         }
         const auto literalRank = rank ? std::optional<uint32_t>{static_cast<uint32_t>(*rank)} : std::nullopt;
         tensors.types.emplace(inst.result_id(), TensorType{element, rankId, literalRank});
         // TODO: Transform tensor function parameters and descriptor arrays.
-        requireUses(context, inst.result_id(), {spv::Op::OpTypePointer, spv::Op::OpLoad});
+        if (!requireUses(inst.result_id(), {spv::Op::OpTypePointer, spv::Op::OpLoad})) {
+            return false;
+        }
     }
     for (auto &inst : context.types_values()) {
         if (inst.opcode() != spv::Op::OpTypePointer || tensors.types.count(inst.GetSingleWordInOperand(1)) == 0) {
             continue;
         }
         if (inst.GetSingleWordInOperand(0) != static_cast<uint32_t>(spv::StorageClass::UniformConstant)) {
-            throw std::runtime_error("TensorARM pointers must refer to uniform tensor descriptors");
+            return reportError("TensorARM pointers must refer to uniform tensor descriptors");
         }
-        requireUses(context, inst.result_id(), {spv::Op::OpVariable});
+        if (!requireUses(inst.result_id(), {spv::Op::OpVariable})) {
+            return false;
+        }
         tensors.pointers.push_back(&inst);
     }
     for (auto *pointer : tensors.pointers) {
-        context.get_def_use_mgr()->ForEachUser(pointer, [&](Instruction *inst) {
-            if (inst->opcode() == spv::Op::OpVariable) {
-                requireUses(context, inst->result_id(), {spv::Op::OpEntryPoint, spv::Op::OpLoad});
-                tensors.variables.push_back(inst);
-            }
-        });
+        if (!context.get_def_use_mgr()->WhileEachUser(pointer, [&](Instruction *inst) {
+                if (inst->opcode() == spv::Op::OpVariable) {
+                    if (!requireUses(inst->result_id(), {spv::Op::OpEntryPoint, spv::Op::OpLoad})) {
+                        return false;
+                    }
+                    tensors.variables.push_back(inst);
+                }
+                return true;
+            })) {
+            return false;
+        }
     }
     for (auto &function : *context.module()) {
-        function.ForEachInst([&](Instruction *inst) {
-            if (inst->opcode() == spv::Op::OpLoad && tensors.types.count(inst->type_id()) != 0) {
-                const auto *variable = &definition(context, inst->GetSingleWordInOperand(0));
-                if (std::find(tensors.variables.begin(), tensors.variables.end(), variable) ==
-                    tensors.variables.end()) {
-                    throw std::runtime_error("TensorARM load must refer to a uniform tensor descriptor");
+        if (!function.WhileEachInst([&](Instruction *inst) {
+                if (inst->opcode() == spv::Op::OpLoad && tensors.types.count(inst->type_id()) != 0) {
+                    const auto *variable = definition(inst->GetSingleWordInOperand(0));
+                    if (!variable) {
+                        return false;
+                    }
+                    if (std::find(tensors.variables.begin(), tensors.variables.end(), variable) ==
+                        tensors.variables.end()) {
+                        return reportError("TensorARM load must refer to a uniform tensor descriptor");
+                    }
+                    if (!requireUses(inst->result_id(), {spv::Op::OpTensorReadARM, spv::Op::OpTensorWriteARM,
+                                                         spv::Op::OpTensorQuerySizeARM})) {
+                        return false;
+                    }
+                    tensors.loads.push_back(inst);
+                } else if (isTensorAccess(inst->opcode())) {
+                    const auto *tensor = definition(inst->GetSingleWordInOperand(0));
+                    if (!tensor) {
+                        return false;
+                    }
+                    const auto it = tensors.types.find(tensor->type_id());
+                    if (it == tensors.types.end() || tensor->opcode() != spv::Op::OpLoad) {
+                        return reportError("TensorARM access must use a loaded tensor descriptor");
+                    }
+                    tensors.accesses.emplace_back(inst, it->second);
                 }
-                requireUses(context, inst->result_id(),
-                            {spv::Op::OpTensorReadARM, spv::Op::OpTensorWriteARM, spv::Op::OpTensorQuerySizeARM});
-                tensors.loads.push_back(inst);
-            } else if (isTensorAccess(inst->opcode())) {
-                const auto &tensor = definition(context, inst->GetSingleWordInOperand(0));
-                const auto it = tensors.types.find(tensor.type_id());
-                if (it == tensors.types.end() || tensor.opcode() != spv::Op::OpLoad) {
-                    throw std::runtime_error("TensorARM access must use a loaded tensor descriptor");
-                }
-                tensors.accesses.emplace_back(inst, it->second);
-            }
-        });
+                return true;
+            })) {
+            return false;
+        }
     }
-    return tensors;
+    return true;
 }
 
-void transformInterfaces(AccessState &state, const TensorModule &tensors) {
+bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorModule &tensors) {
     auto &context = state.context;
     auto *decorations = context.get_decoration_mgr();
     for (auto *variable : tensors.variables) {
@@ -165,7 +218,7 @@ void transformInterfaces(AccessState &state, const TensorModule &tensors) {
                 break;
             default:
                 // TODO: Translate tensor memory qualifiers onto element accesses.
-                throw std::runtime_error("Unsupported TensorARM variable decoration");
+                return reportError("Unsupported TensorARM variable decoration");
             }
         }
         const auto replacement = context.TakeNextId();
@@ -188,9 +241,10 @@ void transformInterfaces(AccessState &state, const TensorModule &tensors) {
         load->SetInOperand(0, {pointer});
         context.UpdateDefUse(load);
     }
+    return true;
 }
 
-void lowerAccesses(AccessState &state, const TensorModule &tensors) {
+bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &tensors) {
     auto &context = state.context;
     const auto uintType = context.get_type_mgr()->GetUIntTypeId();
     for (const auto &[inst, tensor] : tensors.accesses) {
@@ -199,15 +253,18 @@ void lowerAccesses(AccessState &state, const TensorModule &tensors) {
         uint32_t result;
         if (inst->opcode() == spv::Op::OpTensorQuerySizeARM) {
             if (inst->type_id() != uintType) {
-                throw std::runtime_error("TensorARM size queries must return uint32");
+                return reportError("TensorARM size queries must return uint32");
             }
-            const auto dimension = integerConstant(context, inst->GetSingleWordInOperand(1));
+            std::optional<uint64_t> dimension;
+            if (!integerConstant(inst->GetSingleWordInOperand(1), dimension)) {
+                return false;
+            }
             if (!dimension) {
                 // TODO: Support specialised query dimensions.
-                throw std::runtime_error("TensorARM query dimension must be a literal constant");
+                return reportError("TensorARM query dimension must be a literal constant");
             }
             if (*dimension >= tensor.literalRank.value_or(maxTensorRank)) {
-                throw std::runtime_error("TensorARM query dimension exceeds the tensor rank");
+                return reportError("TensorARM query dimension exceeds the tensor rank");
             }
             result = emitSizeQuery(state, builder, descriptor, static_cast<uint32_t>(*dimension));
         } else {
@@ -215,34 +272,56 @@ void lowerAccesses(AccessState &state, const TensorModule &tensors) {
             const uint32_t maskIndex = write ? 3 : 2;
             if (inst->NumInOperands() > maskIndex && inst->GetSingleWordInOperand(maskIndex) != 0) {
                 // TODO: Support explicit bounds values and tensor memory operands.
-                throw std::runtime_error("Unsupported TensorARM access operands");
+                return reportError("Unsupported TensorARM access operands");
             }
             const auto coordinates = inst->GetSingleWordInOperand(1);
-            const auto coordinatesType = definition(context, coordinates).type_id();
-            const auto &array = definition(context, coordinatesType);
-            if (array.opcode() != spv::Op::OpTypeArray || array.GetSingleWordInOperand(0) != uintType) {
-                throw std::runtime_error("TensorARM coordinates must be a uint32 array");
+            const auto *coordinateValue = definition(coordinates);
+            if (!coordinateValue) {
+                return false;
             }
-            const auto count = integerConstant(context, array.GetSingleWordInOperand(1));
+            const auto coordinatesType = coordinateValue->type_id();
+            const auto *array = definition(coordinatesType);
+            if (!array) {
+                return false;
+            }
+            if (array->opcode() != spv::Op::OpTypeArray || array->GetSingleWordInOperand(0) != uintType) {
+                return reportError("TensorARM coordinates must be a uint32 array");
+            }
+            std::optional<uint64_t> count;
+            if (!integerConstant(array->GetSingleWordInOperand(1), count)) {
+                return false;
+            }
             if (count && tensor.literalRank && *count != *tensor.literalRank) {
-                throw std::runtime_error("TensorARM coordinate count must match the rank");
+                return reportError("TensorARM coordinate count must match the rank");
             }
-            const auto valueType =
-                write ? definition(context, inst->GetSingleWordInOperand(2)).type_id() : inst->type_id();
+            auto valueType = inst->type_id();
+            if (write) {
+                const auto *value = definition(inst->GetSingleWordInOperand(2));
+                if (!value) {
+                    return false;
+                }
+                valueType = value->type_id();
+            }
             uint32_t elementCount = 1;
             if (valueType != tensor.elementType) {
-                const auto &valueArray = definition(context, valueType);
-                if (valueArray.opcode() != spv::Op::OpTypeArray ||
-                    valueArray.GetSingleWordInOperand(0) != tensor.elementType) {
-                    throw std::runtime_error("TensorARM access must use matching scalar or array elements");
+                const auto *valueArray = definition(valueType);
+                if (!valueArray) {
+                    return false;
                 }
-                const auto length = integerConstant(context, valueArray.GetSingleWordInOperand(1));
+                if (valueArray->opcode() != spv::Op::OpTypeArray ||
+                    valueArray->GetSingleWordInOperand(0) != tensor.elementType) {
+                    return reportError("TensorARM access must use matching scalar or array elements");
+                }
+                std::optional<uint64_t> length;
+                if (!integerConstant(valueArray->GetSingleWordInOperand(1), length)) {
+                    return false;
+                }
                 if (!length) {
                     // TODO: Support specialisation-controlled access array lengths.
-                    throw std::runtime_error("TensorARM access array length must be a literal constant");
+                    return reportError("TensorARM access array length must be a literal constant");
                 }
                 if (*length == 0 || *length > std::numeric_limits<uint8_t>::max()) {
-                    throw std::runtime_error("TensorARM access array length exceeds the supported limit");
+                    return reportError("TensorARM access array length exceeds the supported limit");
                 }
                 elementCount = static_cast<uint32_t>(*length);
             }
@@ -283,19 +362,26 @@ void lowerAccesses(AccessState &state, const TensorModule &tensors) {
         }
         context.KillInst(inst);
     }
+    return true;
 }
 
-void removeTensorDeclarations(IRContext &context, const TensorModule &tensors) {
+bool TensorLoweringPass::removeTensorDeclarations(const TensorModule &tensors) {
+    auto &context = *this->context();
     for (auto *pointer : tensors.pointers) {
         context.KillInst(pointer);
     }
     for (const auto &[id, type] : tensors.types) {
-        context.KillInst(&definition(context, id));
+        auto *inst = definition(id);
+        if (!inst) {
+            return false;
+        }
+        context.KillInst(inst);
     }
     context.RemoveCapability(spv::Capability::TensorsARM);
     context.RemoveCapability(spv::Capability::StorageTensorArrayDynamicIndexingARM);
     context.RemoveCapability(spv::Capability::StorageTensorArrayNonUniformIndexingARM);
     context.RemoveExtension(spvtools::Extension::kSPV_ARM_tensors);
+    return true;
 }
 
 spvtools::opt::Pass::Status TensorLoweringPass::Process() {
@@ -305,31 +391,25 @@ spvtools::opt::Pass::Status TensorLoweringPass::Process() {
         return Status::SuccessWithoutChange;
     }
 
-    try {
-        if (!context()->GetMemoryModel()) {
-            throw std::invalid_argument("missing OpMemoryModel");
-        }
-        const auto tensors = collectTensors(*context());
-        if (!tensors.types.empty()) {
-            AccessState state(*context());
-            transformInterfaces(state, tensors);
-            lowerAccesses(state, tensors);
-        }
-        removeTensorDeclarations(*context(), tensors);
-        loweredTensorCompute = true;
-        return Status::SuccessWithChange;
-    } catch (const std::invalid_argument &error) {
-        if (consumer()) {
-            const auto diagnostic = std::string("Malformed SPIR-V: ") + error.what();
-            consumer()(SPV_MSG_ERROR, nullptr, {}, diagnostic.c_str());
-        }
-        return Status::Failure;
-    } catch (const std::runtime_error &error) {
-        if (consumer()) {
-            consumer()(SPV_MSG_ERROR, nullptr, {}, error.what());
-        }
+    if (!context()->GetMemoryModel()) {
+        reportError("Malformed SPIR-V: missing OpMemoryModel");
         return Status::Failure;
     }
+    TensorModule tensors;
+    if (!collectTensors(tensors)) {
+        return Status::Failure;
+    }
+    if (!tensors.types.empty()) {
+        AccessState state(*context());
+        if (!transformInterfaces(state, tensors) || !lowerAccesses(state, tensors)) {
+            return Status::Failure;
+        }
+    }
+    if (!removeTensorDeclarations(tensors)) {
+        return Status::Failure;
+    }
+    loweredTensorCompute = true;
+    return Status::SuccessWithChange;
 }
 
 } // namespace
