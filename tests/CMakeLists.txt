@@ -52,6 +52,7 @@ function(mlel_add_test)
     target_include_directories(${ARGS_TARGET} PRIVATE ${ARGS_INCLUDE_DIRECTORIES})
 
     target_link_libraries(${ARGS_TARGET} PRIVATE
+        GTest::gmock
         GTest::gtest_main
         ${ARGS_LIBRARIES})
 
