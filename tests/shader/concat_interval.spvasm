@@ -33,6 +33,8 @@
           %shape_33 = OpConstantComposite %shape_2_t %uint_3 %uint_3
           %shape_34 = OpConstantComposite %shape_2_t %uint_3 %uint_4
           %shape_12 = OpConstantComposite %shape_1_t %uint_12
+  %reshape_shape_t = OpTypeTensorARM %uint %uint_1 %shape_1
+    %reshape_shape = OpConstantComposite %reshape_shape_t %uint_12
           %tensor_1 = OpTypeTensorARM %float %uint_1 %shape_1
          %tensor_31 = OpTypeTensorARM %float %uint_2 %shape_31
          %tensor_33 = OpTypeTensorARM %float %uint_2 %shape_33
@@ -53,6 +55,6 @@
             %zero = OpGraphInputARM %tensor_31 %uint_2
              %add = OpExtInst %tensor_33 %tosa ADD %input %one
           %concat = OpExtInst %tensor_34 %tosa CONCAT %uint_1 %add %zero
-         %reshape = OpExtInst %tensor_12 %tosa RESHAPE %concat %shape_12
+         %reshape = OpExtInst %tensor_12 %tosa RESHAPE %concat %reshape_shape
                      OpGraphSetOutputARM %reshape %uint_0
                      OpGraphEndARM
