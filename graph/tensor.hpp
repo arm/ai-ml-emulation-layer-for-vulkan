@@ -121,6 +121,9 @@ class TensorDescriptor {
     ComputePipelineBase *pipeline{nullptr};
 };
 
+// Return whether the tensor uses E8M0/[32] block scaling; reject unsupported layouts.
+bool isBlockScaled(const TensorDescriptor &tensor);
+
 mlsdk::el::log::Log &operator<<(mlsdk::el::log::Log &os, const Tensor &tensor);
 mlsdk::el::log::Log &operator<<(mlsdk::el::log::Log &os, const TensorDescriptor &tensor);
 

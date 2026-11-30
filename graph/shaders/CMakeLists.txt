@@ -6,9 +6,12 @@
 # Generate shaders
 ###############################################################################
 
-# Get a list of all shaders under graph_op/, excluding the shared common header.
+# Get a list of all shaders under graph_op/, excluding the shared common headers.
 file(GLOB_RECURSE SOURCES_GRAPH_OP CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/*.comp")
-list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/common\\.comp$")
+list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/(mxfp_)?common\\.comp$")
+if(VMEL_TESTS_ENABLE)
+    list(APPEND SOURCES_GRAPH_OP "${PROJECT_SOURCE_DIR}/tests/shader/access_mxfp.comp")
+endif()
 list(SORT SOURCES_GRAPH_OP)
 
 set(GLSL_SOURCES "")
@@ -17,10 +20,14 @@ macro(mlel_add_graph_op_source SOURCE)
     get_filename_component(NAME "${SOURCE}" NAME)
     set(OUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}")
 
+    set(MX_HEADER "")
+    if(NAME MATCHES "_mxfp\\.comp$")
+        set(MX_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/mxfp_common.comp")
+    endif()
     add_custom_command(
         OUTPUT "${OUT_FILE}"
-        COMMAND ${CMAKE_COMMAND} -E cat "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" "${SOURCE}" > "${OUT_FILE}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" "${SOURCE}")
+        COMMAND ${CMAKE_COMMAND} -E cat "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${MX_HEADER} "${SOURCE}" > "${OUT_FILE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${MX_HEADER} "${SOURCE}")
     add_custom_target("mlel_generate_shader_${NAME}" DEPENDS "${OUT_FILE}")
     add_dependencies(mlel_generate_shader_comp "mlel_generate_shader_${NAME}")
     list(APPEND GLSL_SOURCES "${OUT_FILE}")
@@ -328,4 +335,7 @@ mlel_spv_optical_flow(
     block_match_of block_match_of_cost_img DEFINE OUTPUT_FLOW=0 OUTPUT_COST=1)
 
 # Generate independently compiled SPIR-V modules and their lookup registry
+if(VMEL_TESTS_ENABLE)
+    include(${PROJECT_SOURCE_DIR}/tests/shader/mxfp_shader_variants.cmake)
+endif()
 mlel_generate_spv_library()
