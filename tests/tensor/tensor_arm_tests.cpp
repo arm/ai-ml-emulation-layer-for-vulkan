@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -199,7 +200,13 @@ class TensorImageBuffer : public testing::Test {
         }
     } driver;
     static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL instanceProc(VkInstance, const char *) { return nullptr; }
-    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice, const char *) { return nullptr; }
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice, const char *name) {
+        // Some Vulkan-Hpp versions resolve the device lookup function through itself during init.
+        if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(deviceProc);
+        }
+        return nullptr;
+    }
     std::unique_ptr<mlsdk::el::layer::Device> device;
     mlsdk::el::layer::TensorARM tensor;
 
