@@ -919,7 +919,12 @@ class TensorLayer : public VulkanLayerImpl {
             pTensorFeatures->shaderStorageTensorArrayNonUniformIndexing =
                 queryVulkan12Feature.shaderUniformBufferArrayNonUniformIndexing;
             pTensorFeatures->descriptorBindingStorageTensorUpdateAfterBind =
+                queryVulkan12Feature.descriptorBindingUniformBufferUpdateAfterBind;
+#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+            // The raw tensor data also has a storage-buffer descriptor on this path.
+            pTensorFeatures->descriptorBindingStorageTensorUpdateAfterBind &=
                 queryVulkan12Feature.descriptorBindingStorageBufferUpdateAfterBind;
+#endif
             pTensorFeatures->tensors = VK_TRUE;
         }
     }
@@ -986,7 +991,7 @@ class TensorLayer : public VulkanLayerImpl {
         const auto tensorFeatures = findAndRemoveType<VkPhysicalDeviceTensorFeaturesARM>(
             &newCreateInfo, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSOR_FEATURES_ARM);
         // Tensor descriptor arrays are represented by uniform-buffer descriptor arrays.
-        // Enable their native indexing features without changing the application's feature flags.
+        // Enable their native features without changing the application's feature flags.
         VkPhysicalDeviceFeatures features{};
         VkPhysicalDeviceFeatures2 features2{};
         if (tensorFeatures.current && tensorFeatures.current->shaderStorageTensorArrayDynamicIndexing) {
@@ -1006,24 +1011,32 @@ class TensorLayer : public VulkanLayerImpl {
         }
         VkPhysicalDeviceVulkan12Features vulkan12Features{};
         VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
-        if (tensorFeatures.current && tensorFeatures.current->shaderStorageTensorArrayNonUniformIndexing) {
+        if (tensorFeatures.current && (tensorFeatures.current->shaderStorageTensorArrayNonUniformIndexing ||
+                                       tensorFeatures.current->descriptorBindingStorageTensorUpdateAfterBind)) {
+            const auto enableTensorDescriptorFeatures = [&](auto &value) {
+                if (tensorFeatures.current->shaderStorageTensorArrayNonUniformIndexing) {
+                    value.shaderUniformBufferArrayNonUniformIndexing = VK_TRUE;
+                }
+                if (tensorFeatures.current->descriptorBindingStorageTensorUpdateAfterBind) {
+                    value.descriptorBindingUniformBufferUpdateAfterBind = VK_TRUE;
+#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+                    value.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+#endif
+                }
+            };
             if (findType<VkPhysicalDeviceVulkan12Features>(newCreateInfo.pNext,
                                                            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)) {
                 replaceOrAppendFeature(&newCreateInfo, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                                       vulkan12Features, [](VkPhysicalDeviceVulkan12Features &value) {
-                                           value.shaderUniformBufferArrayNonUniformIndexing = VK_TRUE;
-                                       });
+                                       vulkan12Features, enableTensorDescriptorFeatures);
             } else {
                 replaceOrAppendFeature(&newCreateInfo, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES,
-                                       indexingFeatures, [](VkPhysicalDeviceDescriptorIndexingFeatures &value) {
-                                           value.shaderUniformBufferArrayNonUniformIndexing = VK_TRUE;
-                                       });
+                                       indexingFeatures, enableTensorDescriptorFeatures);
             }
         }
         auto result = VulkanLayerImpl::vkCreateDevice(physicalDevice, &newCreateInfo, allocator, device);
         if (result == VK_SUCCESS) {
             auto handle = VulkanLayerImpl::getHandle(*device);
-            handle->uniformBufferUpdateAfterBindEnabled = isUniformBufferUpdateAfterBindEnabled(createInfo);
+            handle->uniformBufferUpdateAfterBindEnabled = isUniformBufferUpdateAfterBindEnabled(&newCreateInfo);
         }
 
         loadVkStructureList(const_cast<VkDeviceCreateInfo *>(createInfo), originCreateInfoChain);
