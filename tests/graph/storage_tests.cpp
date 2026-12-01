@@ -581,8 +581,9 @@ TEST_F(MLEmulationLayerGraphForVulkan, TosaFloat16NegateFiniteValues) {
     const auto format = vk::Format::eR16Sfloat;
     auto input =
         storageTestTensor(device, format, {6}, std::vector<uint16_t>{0x3c00, 0xbc00, 0x3800, 0xb800, 0x7bff, 0xfbff});
+    const std::string constants = "%zp_type = OpTypeTensorARM %f16 %u1 %shape1\n%zp = OpConstantNull %zp_type\n";
     expectStorageOperation(device, {input}, format, {6},
-                           makeStorageConversionGraph("%f16", "%f16", 1, 1, false, "NEGATE %a %zp32 %zp32"),
+                           makeStorageConversionGraph("%f16", "%f16", 1, 1, false, "NEGATE %a %zp %zp", constants),
                            std::vector<uint16_t>{0xbc00, 0x3c00, 0xb800, 0x3800, 0xfbff, 0x7bff});
 }
 
@@ -590,8 +591,9 @@ TEST_F(MLEmulationLayerGraphForVulkan, TosaBfloat16NegateFiniteValues) {
     const auto format = vk::Format::eR16SfloatFpencodingBfloat16ARM;
     auto input =
         storageTestTensor(device, format, {6}, std::vector<uint16_t>{0x3f80, 0xbf80, 0x3f00, 0xbf00, 0x7f7f, 0xff7f});
+    const std::string constants = "%zp_type = OpTypeTensorARM %bf16 %u1 %shape1\n%zp = OpConstantNull %zp_type\n";
     expectStorageOperation(device, {input}, format, {6},
-                           makeStorageConversionGraph("%bf16", "%bf16", 1, 1, false, "NEGATE %a %zp32 %zp32"),
+                           makeStorageConversionGraph("%bf16", "%bf16", 1, 1, false, "NEGATE %a %zp %zp", constants),
                            std::vector<uint16_t>{0xbf80, 0x3f80, 0xbf00, 0x3f00, 0xff7f, 0x7f7f});
 }
 
