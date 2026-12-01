@@ -65,9 +65,9 @@ void runUnsignedShaderCase(std::shared_ptr<Device> &device, const std::string &i
 %ct1 = OpTypeTensorARM %u32 %c1 %s1
 %ct2 = OpTypeTensorARM %u32 %c1 %s2
 %ct4 = OpTypeTensorARM %u32 %c1 %s4
-%ct8 = OpTypeTensorARM %u8 %c1 %s1
+%ct16 = OpTypeTensorARM %u16 %c1 %s1
 %zero32 = OpConstantNull %ct1
-%zero8 = OpConstantNull %ct8
+%zero16 = OpConstantNull %ct16
 %zero2 = OpConstantNull %ct2
 %zero4 = OpConstantNull %ct4
 %ones2 = OpConstantComposite %ct2 %c1 %c1
@@ -182,7 +182,7 @@ TEST_P(TosaGraphTest, UnsignedStoragePadConstant) {
 TEST_F(MLEmulationLayerGraphForVulkan, UnsignedStorageAveragePool) {
     const auto poolInput =
         storageTestTensor(device, vk::Format::eR16Uint, {1, 2, 2, 1}, std::vector<uint16_t>(4, 65535));
-    runUnsignedShaderCase(device, "AVG_POOL2D %twos2 %ones2 %zero4 %c1 %in0 %zero8 %zero8", "", {poolInput},
+    runUnsignedShaderCase(device, "AVG_POOL2D %twos2 %ones2 %zero4 %c1 %in0 %zero16 %zero16", "", {poolInput},
                           vk::Format::eR16Uint, {1, 1, 1, 1}, std::vector<uint16_t>{65535});
 }
 
@@ -196,7 +196,7 @@ TEST_P(TosaGraphTest, UnsignedStorageResizeSignExtension) {
 TEST_F(MLEmulationLayerGraphForVulkan, UnsignedStorageMatmul) {
     const auto lhs = storageTestTensor(device, vk::Format::eR16Uint, {1, 1, 2}, std::vector<uint16_t>(2, 65535));
     const auto rhs = storageTestTensor(device, vk::Format::eR16Uint, {1, 2, 1}, std::vector<uint16_t>(2, 65535));
-    runUnsignedShaderCase(device, "MATMUL %in0 %in1 %zero8 %zero8", "", {lhs, rhs}, vk::Format::eR64Uint, {1, 1, 1},
+    runUnsignedShaderCase(device, "MATMUL %in0 %in1 %zero16 %zero16", "", {lhs, rhs}, vk::Format::eR64Uint, {1, 1, 1},
                           std::vector<uint64_t>{2});
 }
 
