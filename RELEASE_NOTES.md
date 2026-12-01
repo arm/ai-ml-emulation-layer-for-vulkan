@@ -88,6 +88,8 @@
 
 ### Bug Fixes
 
+- Translate every tensor-aliasing layout in image descriptor arrays during
+  descriptor set updates and push descriptor commands.
 - Allow strided copies between tensors created with transfer-only usage.
 - Standard `CONV2D` rounds products to nearest-even for FP16 accumulation.
 - With FP32 accumulation and FP16 or BF16 output, `CONV2D`, `CONV3D`,

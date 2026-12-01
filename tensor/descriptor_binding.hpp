@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <list>
 #include <set>
+#include <vector>
 #include <vulkan/vulkan.hpp>
 
 namespace mlsdk::el::layer::descriptor_binding {
@@ -80,31 +81,49 @@ substituteTensorBindingFlags(uint32_t bindingCount, const VkDescriptorSetLayoutB
     return bindingFlags;
 }
 
+inline bool usesImageLayout(VkDescriptorType type) {
+    switch (type) {
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+    case VK_DESCRIPTOR_TYPE_SAMPLE_WEIGHT_IMAGE_QCOM:
+    case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM:
+        return true;
+    default:
+        return false;
+    }
+}
+
 inline std::tuple<std::vector<VkWriteDescriptorSet>, std::list<VkDescriptorBufferInfo>,
-                  std::list<VkDescriptorImageInfo>>
+                  std::vector<std::vector<VkDescriptorImageInfo>>>
 substituteTensorWriteDescriptorSet(const Device &dev, uint32_t descriptorWriteCount,
                                    const VkWriteDescriptorSet *pDescriptorWrites) {
     std::vector<VkWriteDescriptorSet> writes;
     std::list<VkDescriptorBufferInfo> bufferInfos;
-    std::list<VkDescriptorImageInfo> imageInfos;
+    std::vector<std::vector<VkDescriptorImageInfo>> imageInfos;
 
     // Loop over write descriptors and replace tensor bindings with uniform buffer for tensor description
     for (uint32_t i = 0; i < descriptorWriteCount; i++) {
         const auto &write = pDescriptorWrites[i];
         if (!hasTensor(write)) {
-            if (!write.pImageInfo || write.pImageInfo->imageLayout != VK_IMAGE_LAYOUT_TENSOR_ALIASING_ARM) {
-                writes.emplace_back(write);
+            auto &writeCopy = writes.emplace_back(write);
+            if (!usesImageLayout(write.descriptorType) || !write.pImageInfo) {
                 continue;
             }
-            // Image layout must be updated
-            imageInfos.emplace_back(VkDescriptorImageInfo{
-                write.pImageInfo->sampler,   // sampler
-                write.pImageInfo->imageView, // imageView
-                VK_IMAGE_LAYOUT_GENERAL,     // imageLayout
-            });
-            auto writeCopy = write;
-            writeCopy.pImageInfo = &imageInfos.back();
-            writes.emplace_back(writeCopy);
+            const auto *end = write.pImageInfo + write.descriptorCount;
+            const auto aliasesTensor = [](const VkDescriptorImageInfo &info) {
+                return info.imageLayout == VK_IMAGE_LAYOUT_TENSOR_ALIASING_ARM;
+            };
+            if (std::any_of(write.pImageInfo, end, aliasesTensor)) {
+                auto &images = imageInfos.emplace_back(write.pImageInfo, end);
+                for (auto &image : images) {
+                    if (aliasesTensor(image)) {
+                        image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    }
+                }
+                writeCopy.pImageInfo = images.data();
+            }
             continue;
         }
 
