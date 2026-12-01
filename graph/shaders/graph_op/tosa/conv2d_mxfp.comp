@@ -37,7 +37,7 @@ layout(set = 3, binding = 0) uniform tensorARM<OUT_T, 1> biasesData;
 #if %in_scaled%
 layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
 #define INPUT_SIZE(axis) uint(inputMx.values.dimensions[axis])
-#define READ_INPUT_ELEMENT(index) read_mx8(inputMx, index, 4, TYPE_IN)
+#define READ_INPUT_ELEMENT(index) read_mx(inputMx, index, 4, TYPE_IN)
 
 #elif IS_REDUCED_FLOAT(TYPE_IN)
 layout(set = 1, binding = 0, std140) uniform InputDescriptor { TensorPlane inputPlane; };
@@ -52,7 +52,7 @@ layout(set = 1, binding = 0) uniform tensorARM<IN_T, 4> inputData;
 #if %weight_scaled%
 layout(set = 2, binding = 0, std140) uniform WeightDescriptor { MxDescriptor weightMx; };
 #define WEIGHT_SIZE(axis) uint(weightMx.values.dimensions[axis])
-#define READ_WEIGHT_ELEMENT(index) read_mx8(weightMx, index, 4, TYPE_WEIGHT)
+#define READ_WEIGHT_ELEMENT(index) read_mx(weightMx, index, 4, TYPE_WEIGHT)
 
 #elif IS_REDUCED_FLOAT(TYPE_WEIGHT)
 layout(set = 2, binding = 0, std140) uniform WeightDescriptor { TensorPlane weightPlane; };
@@ -128,8 +128,8 @@ void main() {
                 for (uint lane = 0; lane < 4 && oc + lane < channels; ++lane) {
                     vec4 weight = readWeight(oc + lane, ky, kx, ic);
                     for (uint idx = 0; idx < 4; ++idx) {
-                        precise float product = round_to_precision(value[idx], ACC_T(0)) *
-                                                round_to_precision(weight[idx], ACC_T(0));
+                        // A scaled operand can exceed the accumulator range even when its product fits.
+                        precise float product = value[idx] * weight[idx];
                         precise float sum = acc[lane] + round_to_precision(product, ACC_T(0));
                         acc[lane] = round_to_precision(sum, ACC_T(0));
                     }

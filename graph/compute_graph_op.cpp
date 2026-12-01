@@ -55,9 +55,11 @@ std::string getMxOperandShaderType(VkFormat format, bool scaled) {
     const auto *storage = getFormatInfo(format);
     const auto encoding = storage->encoding;
     const bool fp8 = encoding == ScalarType::Float8E4M3 || encoding == ScalarType::Float8E5M2;
+    const bool scaledOnly = encoding == ScalarType::Float4E2M1 || encoding == ScalarType::Float6E2M3 ||
+                            encoding == ScalarType::Float6E3M2 || encoding == ScalarType::MxInt8;
     const bool unscaledFloat =
         encoding == ScalarType::Float16 || encoding == ScalarType::BFloat16 || encoding == ScalarType::Float32;
-    const bool supported = fp8 || (scaled ? encoding == ScalarType::MxInt8 : unscaledFloat);
+    const bool supported = fp8 || (scaled ? scaledOnly : unscaledFloat);
     if (!supported) {
         throw std::invalid_argument("Unsupported operand format for block-scaled CONV2D");
     }

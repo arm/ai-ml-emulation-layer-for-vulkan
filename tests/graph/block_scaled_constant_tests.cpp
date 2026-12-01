@@ -5,6 +5,7 @@
 
 #include "compute_graph_op.hpp"
 #include "graph_pass_ext_inst.hpp"
+#include "mlel/utils.hpp"
 #include "tensor.hpp"
 
 #include "source/opt/build_module.h"
@@ -145,6 +146,9 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 0, 0},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 64, 0},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 0, 2},
+          std::tuple{VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM, 0, 0},
+          std::tuple{VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM, 48, 0},
+          std::tuple{VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM, 0, 2},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 64, 0},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 0, 2}}) {
         SCOPED_TRACE(format);
@@ -164,11 +168,13 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
         EXPECT_CALL(freedMemory, Call(valueMemory)).Times(1);
         EXPECT_CALL(freedMemory, Call(scaleMemory)).Times(1);
 
-        const std::array<int64_t, 2> valueStrides{valueRowStride, 1};
+        const auto storage = utils::getFormatStorageBlock(format);
+        const int64_t bytesPerScale = 32 / storage.elementCount * storage.byteSize;
+        const std::array<int64_t, 2> valueStrides{valueRowStride, storage.byteSize};
         const std::array<int64_t, 2> scaleStrides{scaleRowStride, 1};
-        const auto scaleStride =
-            static_cast<size_t>(scaleRowStride ? scaleRowStride : (valueRowStride ? valueRowStride / 32 : 1));
-        const auto valueSize = 64 * scaleStride;
+        const auto scaleStride = static_cast<size_t>(
+            scaleRowStride ? scaleRowStride : (valueRowStride ? valueRowStride / bytesPerScale : 1));
+        const auto valueSize = 2 * static_cast<size_t>(bytesPerScale) * scaleStride;
         std::vector<uint8_t> payload(valueSize + 2 * scaleStride);
         std::fill_n(payload.begin(), valueSize, 0x38);
         // Signed extrema and unit values must survive storage verbatim.

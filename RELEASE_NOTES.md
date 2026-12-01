@@ -23,6 +23,10 @@
   MXINT8 values use signed-byte values divided by 64 before block scaling.
 - Added experimental block-scaled Concat.
 - Added experimental block-scaled Reshape.
+- Extend block-scaled `CONV2D` to FP4 E2M1 and FP6 E2M3 and E3M2 inputs and
+  weights, with one E8M0 scale per 32 input channels.
+- Fix premature overflow in `CONV2D` with FP16 accumulation when a scaled
+  input or weight exceeds the FP16 range but its product fits.
 
 ### Tensor Support
 

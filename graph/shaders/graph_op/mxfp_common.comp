@@ -88,12 +88,24 @@ float decode_mxint8(uint8_t raw, uint8_t scale) {
     return uintBitsToFloat(sign | result);
 }
 
-float decode_scaled_fp8(uint8_t raw, uint8_t scale, uint typeTag) {
+uint mx_value_width(uint typeTag) {
+    if (typeTag == TYPE_FLOAT4_E2M1) {
+        return 4u;
+    }
+    if (typeTag == TYPE_FLOAT6_E2M3 || typeTag == TYPE_FLOAT6_E3M2) {
+        return 6u;
+    }
+    return 8u;
+}
+
+float decode_mxfp(uint8_t raw, uint8_t scale, uint typeTag) {
     uint bits = uint(raw);
-    uint sign = (bits & 0x80u) << 24;
-    uint fractionBits = typeTag == TYPE_FLOAT8_E4M3 ? 3u : 2u;
+    uint signBit = 1u << (mx_value_width(typeTag) - 1u);
+    uint sign = (bits & signBit) != 0u ? 0x80000000u : 0u;
+    uint fractionBits = typeTag == TYPE_FLOAT4_E2M1 ? 1u :
+                        (typeTag == TYPE_FLOAT8_E4M3 || typeTag == TYPE_FLOAT6_E2M3 ? 3u : 2u);
     uint fractionMask = (1u << fractionBits) - 1u;
-    uint exponent = (bits & 0x7fu) >> fractionBits;
+    uint exponent = (bits & (signBit - 1u)) >> fractionBits;
     uint fraction = bits & fractionMask;
     if (scale == uint8_t(255) ||
         (typeTag == TYPE_FLOAT8_E4M3 && exponent == 15u && fraction == 7u) ||
@@ -106,7 +118,7 @@ float decode_scaled_fp8(uint8_t raw, uint8_t scale, uint typeTag) {
     if (exponent == 0u && fraction == 0u) {
         return uintBitsToFloat(sign);
     }
-    int bias = typeTag == TYPE_FLOAT8_E4M3 ? 7 : 15;
+    int bias = int(signBit >> (fractionBits + 1u)) - 1;
     int power;
     uint significand;
     if (exponent == 0u) {
@@ -130,7 +142,7 @@ float decode_mx8(uint8_t raw, uint8_t scale, uint typeTag) {
     if (typeTag == TYPE_MXINT8) {
         return decode_mxint8(raw, scale);
     }
-    return decode_scaled_fp8(raw, scale, typeTag);
+    return decode_mxfp(raw, scale, typeTag);
 }
 
 // Ordinary FP8 and BF16 operands use their backing plane for bitwise access.
@@ -149,6 +161,33 @@ float read_mx8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) 
     scaleIndex[rank - 1u] /= 32u;
     return decode_mx8(read_plane_byte(descriptor.values, index, rank),
                       read_plane_byte(descriptor.scales, scaleIndex, rank), typeTag);
+}
+
+float read_mx(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) {
+    uint width = mx_value_width(typeTag);
+    if (width == 8u) {
+        return read_mx8(descriptor, index, rank, typeTag);
+    }
+
+    // Packed values and scales both use one innermost stride per 32 logical channels.
+    uint last = rank - 1u;
+    uint lane = index[last];
+    uint blockIndex[6] = index;
+    blockIndex[last] /= 32u;
+    uint64_t offset;
+    if (int64_t(lane) >= descriptor.values.dimensions[last] ||
+        !tensor_plane_offset(descriptor.values, blockIndex, rank, offset)) {
+        return 0.0;
+    }
+    uint bit = (lane % 32u) * width;
+    uint64_t address = descriptor.values.address + offset + bit / 8u;
+    uint bits = uint(TensorByte(address).value);
+    uint shift = bit % 8u;
+    if (shift + width > 8u) {
+        bits |= uint(TensorByte(address + 1u).value) << 8u;
+    }
+    uint8_t raw = uint8_t(bitfieldExtract(bits, int(shift), int(width)));
+    return decode_mxfp(raw, read_plane_byte(descriptor.scales, blockIndex, rank), typeTag);
 }
 
 bool tensor_plane_index(TensorPlane plane, uint rank, uint64_t linearIndex, out uint index[6]) {

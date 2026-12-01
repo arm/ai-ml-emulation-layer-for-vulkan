@@ -364,6 +364,21 @@ TEST(MLEmulationLayerUtils, StorageEncodingAndArithmeticTypesMatchNumericPropert
     }
 }
 
+#ifdef VK_ARM_tensors2
+TEST(MLEmulationLayerUtils, PackedFloatStorageHasNoStandaloneArithmeticType) {
+    for (const auto format : {VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM,
+                              VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM,
+                              VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM}) {
+        SCOPED_TRACE(format);
+        const auto *storage = getFormatInfo(format);
+        const auto block = getFormatStorageBlock(format);
+        EXPECT_EQ(storage->bitWidth * block.elementCount, 8 * block.byteSize);
+        EXPECT_FALSE(storage->isInteger);
+        EXPECT_THROW(getArithmeticTypeInfo(storage->encoding), std::runtime_error);
+    }
+}
+#endif
+
 TEST(MLEmulationLayerUtils, IntegerInterpretationIsIndependentOfTensorBinding) {
     for (auto formats :
          {std::make_pair(VK_FORMAT_R8_SINT, VK_FORMAT_R8_UINT), std::make_pair(VK_FORMAT_R16_SINT, VK_FORMAT_R16_UINT),

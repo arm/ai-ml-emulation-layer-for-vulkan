@@ -32,6 +32,9 @@
 #define TYPE_FLOAT8_E5M2 0x664D // "fM"
 #define TYPE_FLOAT8_E4M3 0x664E // "fN"
 #define TYPE_MXINT8 0x6649 // "fI"
+#define TYPE_FLOAT4_E2M1 0x6641 // "fA"
+#define TYPE_FLOAT6_E2M3 0x6643 // "fC"
+#define TYPE_FLOAT6_E3M2 0x6644 // "fD"
 #define TYPE_DOUBLE 0x6638 // "f8"
 
 // Bfloat type

@@ -285,6 +285,9 @@ constexpr FormatInfo bfloat16Format{ScalarType::BFloat16, 16, false, "bfloat16_t
 constexpr FormatInfo float8e4m3Format{ScalarType::Float8E4M3, 8, false, "float8_e4m3_t"};
 constexpr FormatInfo float8e5m2Format{ScalarType::Float8E5M2, 8, false, "float8_e5m2_t"};
 #ifdef VK_ARM_tensors2
+constexpr FormatInfo float4e2m1Format{ScalarType::Float4E2M1, 4, false, "float4_e2m1_t"};
+constexpr FormatInfo float6e2m3Format{ScalarType::Float6E2M3, 6, false, "float6_e2m3_t"};
+constexpr FormatInfo float6e3m2Format{ScalarType::Float6E3M2, 6, false, "float6_e3m2_t"};
 constexpr FormatInfo mxint8Format{ScalarType::MxInt8, 8, false, "mxint8_t"};
 #endif
 constexpr FormatInfo float32Format{ScalarType::Float32, 32, false, "float"};
@@ -355,6 +358,12 @@ const FormatInfo *getFormatInfo(const VkFormat format) {
     case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM:
         return &float8e4m3Format;
 #ifdef VK_ARM_tensors2
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM:
+        return &float4e2m1Format;
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM:
+        return &float6e2m3Format;
+    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM:
+        return &float6e3m2Format;
     case VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM:
         return &mxint8Format;
 #endif
@@ -409,6 +418,10 @@ const ArithmeticTypeInfo *getArithmeticTypeInfo(ScalarType type) {
         return &float32Type;
     case ScalarType::Float64:
         return &doubleType;
+    case ScalarType::Float4E2M1:
+    case ScalarType::Float6E2M3:
+    case ScalarType::Float6E3M2:
+        break; // Packed values require block-scaled decoding.
     }
     throw std::runtime_error("Unsupported arithmetic type");
 }
