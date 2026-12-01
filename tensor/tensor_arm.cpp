@@ -109,6 +109,15 @@ TensorStorage::TensorStorage(const VkTensorCreateInfoARM &createInfo) {
     planes.push_back({TensorLayout(*createInfo.pDescription, createInfo.flags)});
 }
 
+const TensorPlane *TensorStorage::findPlane(std::optional<uint32_t> planeIndex) const {
+    for (const auto &plane : planes) {
+        if (plane.planeIndex == planeIndex) {
+            return &plane;
+        }
+    }
+    return nullptr;
+}
+
 void TensorStorage::destroy(const Device &dev, const VkAllocationCallbacks *pAllocator) {
     for (const auto &plane : planes) {
         dev.loader->vkDestroyBuffer(dev.device, plane.buffer, pAllocator);
@@ -166,14 +175,7 @@ void TensorARM::destroy(const Device &dev, const VkAllocationCallbacks *pAllocat
 }
 
 const TensorPlane *TensorARM::findPlane(std::optional<uint32_t> planeIndex) const {
-    for (const auto &plane : m_storage.planes) {
-        // Assumption: ordinary tensors use no selector; block-scaled tensors require a plane index.
-        // The draft does not define omitted selectors for block-scaled tensors.
-        if (plane.planeIndex == planeIndex) {
-            return &plane;
-        }
-    }
-    return nullptr;
+    return m_storage.findPlane(planeIndex);
 }
 
 TensorPlane *TensorARM::findPlane(std::optional<uint32_t> planeIndex) {
@@ -196,8 +198,14 @@ bool TensorARM::getMemoryRequirements(const Device &dev, VkMemoryRequirements *r
 }
 
 void TensorARM::getDeviceTensorMemoryRequirements(const Device &dev, const VkTensorCreateInfoARM &createInfo,
-                                                  VkMemoryRequirements2 *requirements) {
-    TensorLayout info(*createInfo.pDescription, createInfo.flags);
+                                                  VkMemoryRequirements2 *requirements,
+                                                  std::optional<uint32_t> planeIndex) {
+    const TensorStorage storage(createInfo);
+    const auto *plane = storage.findPlane(planeIndex);
+    if (!plane) {
+        throw std::invalid_argument("Invalid device tensor memory query plane selector");
+    }
+    const auto &info = plane->layout;
     const VkBufferCreateInfo bufferInfo = {
         VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         nullptr,

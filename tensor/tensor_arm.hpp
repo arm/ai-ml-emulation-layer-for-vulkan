@@ -30,6 +30,7 @@ struct TensorPlane {
 struct TensorStorage {
     TensorStorage() : planes(1) {}
     explicit TensorStorage(const VkTensorCreateInfoARM &createInfo);
+    const TensorPlane *findPlane(std::optional<uint32_t> planeIndex) const;
     void destroy(const Device &dev, const VkAllocationCallbacks *pAllocator);
 
     std::vector<TensorPlane> planes;
@@ -50,7 +51,8 @@ class TensorARM {
     bool getMemoryRequirements(const Device &dev, VkMemoryRequirements *requirements,
                                std::optional<uint32_t> planeIndex) const;
     static void getDeviceTensorMemoryRequirements(const Device &dev, const VkTensorCreateInfoARM &createInfo,
-                                                  VkMemoryRequirements2 *requirements);
+                                                  VkMemoryRequirements2 *requirements,
+                                                  std::optional<uint32_t> planeIndex);
     VkResult bindTensorMemory(const Device &dev, VkDeviceMemory memory, VkDeviceSize offset,
                               std::optional<uint32_t> planeIndex) const;
     VkResult updateAliasedTensorInfo(const Device &dev, VkImage image, VkDeviceMemory memory, VkDeviceSize memoryOffset,

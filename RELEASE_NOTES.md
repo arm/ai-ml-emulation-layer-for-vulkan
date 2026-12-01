@@ -36,6 +36,10 @@
   tensors, including packed byte sizes and derived strides.
 - Fixed copies of packed FP4/FP6 and MXINT8 tensor planes between different
   strides.
+- Added per-plane device memory queries for block-scaled tensors using
+  `VkTensorPlaneInfoARM` in `VkDeviceTensorMemoryRequirementsARM::pNext`, under
+  the approved draft API assumption pending its addition to the registry.
+  Queries share tensor creation's layout calculation, including coupled strides.
 
 ### Build, Packaging & Dependencies
 

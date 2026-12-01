@@ -123,6 +123,68 @@ void expectTensorPlaneViewMetadata(const std::shared_ptr<Device> &device, const 
     view.destroy(hostDevice, nullptr);
 }
 
+TEST_F(MLEmulationLayerGraphForVulkan, Tensors2DeviceQueriesMatchCreatedPlanes) {
+    const auto blockDevice = createTensors2Device(device);
+    const auto *dispatch = blockDevice.getDispatcher();
+    const int64_t dimensions[][2] = {{4, 64}, {4, 2}};
+    const int64_t strides[][2] = {{128, 1}, {4, 1}};
+    const VkTensorPlaneARM types[] = {VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
+    VkTensorDescriptionARM planes[] = {{VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM, nullptr, VK_TENSOR_TILING_LINEAR_ARM,
+                                        VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 2, dimensions[0], nullptr,
+                                        VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM},
+                                       {VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM, nullptr, VK_TENSOR_TILING_LINEAR_ARM,
+                                        VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, 2, dimensions[1],
+                                        nullptr, VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM}};
+    const VkBlockScaledTensorDescriptionARM scaled{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
+                                                   nullptr,
+                                                   VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM,
+                                                   2,
+                                                   types,
+                                                   planes};
+    const VkTensorCreateInfoARM create{
+        VK_STRUCTURE_TYPE_TENSOR_CREATE_INFO_ARM, &scaled, 0, nullptr, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
+    // Cover implicit strides and padding specified on either or both planes.
+    for (uint32_t explicitStrides = 0; explicitStrides < 4; ++explicitStrides) {
+        SCOPED_TRACE(explicitStrides);
+        planes[0].pStrides = explicitStrides & 1 ? strides[0] : nullptr;
+        planes[1].pStrides = explicitStrides & 2 ? strides[1] : nullptr;
+        VkMemoryRequirements expected[2]{};
+        for (uint32_t planeIndex = 0; planeIndex < 2; ++planeIndex) {
+            const VkTensorPlaneInfoARM plane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, planeIndex};
+            const VkDeviceTensorMemoryRequirementsARM query{VK_STRUCTURE_TYPE_DEVICE_TENSOR_MEMORY_REQUIREMENTS_ARM,
+                                                            &plane, &create};
+            VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, nullptr, {}};
+            dispatch->vkGetDeviceTensorMemoryRequirementsARM(*blockDevice, &query, &result);
+            expected[planeIndex] = result.memoryRequirements;
+            ASSERT_GT(expected[planeIndex].size, 0u);
+        }
+        const vk::raii::TensorARM tensor(blockDevice, vk::TensorCreateInfoARM(create));
+        for (uint32_t planeIndex = 0; planeIndex < 2; ++planeIndex) {
+            const VkTensorPlaneInfoARM plane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, planeIndex};
+            const VkTensorMemoryRequirementsInfoARM query{VK_STRUCTURE_TYPE_TENSOR_MEMORY_REQUIREMENTS_INFO_ARM, &plane,
+                                                          *tensor};
+            VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, nullptr, {}};
+            dispatch->vkGetTensorMemoryRequirementsARM(*blockDevice, &query, &result);
+            EXPECT_EQ(expected[planeIndex].size, result.memoryRequirements.size);
+            EXPECT_EQ(expected[planeIndex].alignment, result.memoryRequirements.alignment);
+            EXPECT_EQ(expected[planeIndex].memoryTypeBits, result.memoryRequirements.memoryTypeBits);
+        }
+    }
+    const VkTensorPlaneInfoARM invalidPlane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, 2};
+    for (const void *selector : std::array<const void *, 2>{nullptr, &invalidPlane}) {
+        const VkDeviceTensorMemoryRequirementsARM query{VK_STRUCTURE_TYPE_DEVICE_TENSOR_MEMORY_REQUIREMENTS_ARM,
+                                                        selector, &create};
+        VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS, nullptr, VK_TRUE,
+                                                VK_TRUE};
+        VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dedicated, {1, 1, 1}};
+        dispatch->vkGetDeviceTensorMemoryRequirementsARM(*blockDevice, &query, &result);
+        EXPECT_EQ(result.memoryRequirements.size, 0u);
+        EXPECT_EQ(result.memoryRequirements.memoryTypeBits, 0u);
+        EXPECT_FALSE(dedicated.requiresDedicatedAllocation);
+        EXPECT_FALSE(dedicated.prefersDedicatedAllocation);
+    }
+}
+
 TEST_F(MLEmulationLayerGraphForVulkan, Tensors2PlanesHaveIndependentMemory) {
     const auto blockDevice = createTensors2Device(device);
     const auto *dispatch = blockDevice.getDispatcher();
