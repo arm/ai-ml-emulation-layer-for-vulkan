@@ -13,6 +13,10 @@
 - Reject optional operands on `CAST`, `GATHER` and `SCATTER` with Vulkan®
   pipeline-creation errors. Full module and operand validation remains the
   caller's responsibility; Tools validation remains disabled.
+- Execute TOSA 1.x MXFP8 `CONV2D` with FP32 output and accumulation on
+  non-Darwin builds. Input, weights, or both can use FP8/E8M0 `[32]` blocks.
+  Enable `VMEL_ENABLE_TOSA_1X` and use matching draft Headers and Tools with
+  the scaled-type optimizer fix.
 
 ### Tensor Support
 

@@ -45,6 +45,18 @@ const ArithmeticTypeInfo *getTosaArithmeticTypeInfo(VkFormat format, IntegerInte
     return getArithmeticTypeInfo(type);
 }
 
+std::string getMxfp8OperandShaderType(VkFormat format, bool scaled) {
+    const bool fp8 = format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
+                     format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
+    const bool unscaledFloat = format == VK_FORMAT_R16_SFLOAT ||
+                               format == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM || format == VK_FORMAT_R32_SFLOAT;
+    if (!fp8 && (scaled || !unscaledFloat)) {
+        throw std::invalid_argument("Unsupported MXFP8 operand format");
+    }
+    const auto *type = getTosaArithmeticTypeInfo(format, IntegerInterpretation::Signed);
+    return (scaled ? "mx32_e8m0_" : "") + std::string(type->glslType);
+}
+
 ScalarType accScalarType(uint32_t accType) {
     switch (accType) {
     case 1:
@@ -870,11 +882,11 @@ Conv2D::Conv2D(const std::shared_ptr<VULKAN_HPP_NAMESPACE::detail::DispatchLoade
                const std::vector<int32_t> &_stride, const std::vector<int32_t> &_dilation, const int8_t _inputZeroPoint,
                const int8_t _weightZeroPoint, const uint32_t _accType, const std::array<uint32_t, 3> &_maxGroupCount,
                const std::string &debugName)
-    : ComputePipeline(
-          _loader, _device, createDescriptorMap(_input, _output, _weights, _biases),
-          {&pushConstant, sizeof(pushConstant)}, _pipelineCache,
-          createSpirv(_pipelineCache, _input->getFormat(), _output->getFormat(), _weights->getFormat(), _accType),
-          debugName),
+    : ComputePipeline(_loader, _device, createDescriptorMap(_input, _output, _weights, _biases),
+                      {&pushConstant, sizeof(pushConstant)}, _pipelineCache,
+                      selectSpirv(_pipelineCache, *_input, *_output, *_weights, *_biases, _inputZeroPoint,
+                                  _weightZeroPoint, _accType),
+                      debugName),
       pushConstant{createPushConstant(_pad, _stride, _dilation, _inputZeroPoint, _weightZeroPoint)},
       maxGroupCount{_maxGroupCount} {}
 
@@ -928,6 +940,32 @@ SpirvBinary Conv2D::createSpirv(const std::shared_ptr<PipelineCache> &_pipelineC
 
     return _pipelineCache->lookup(shaderName,
                                   {inType->glslType, weightType->glslType, outType->glslType, accTypeType->glslType});
+}
+
+SpirvBinary Conv2D::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                const TensorDescriptor &output, const TensorDescriptor &weights,
+                                const TensorDescriptor &biases, int8_t inputZeroPoint, int8_t weightZeroPoint,
+                                uint32_t accType) {
+    const bool inputScaled = isBlockScaled(input);
+    const bool weightsScaled = isBlockScaled(weights);
+    const auto outputFormat = output.getFormat();
+    if (!inputScaled && !weightsScaled) {
+        return createSpirv(pipelineCache, input.getFormat(), outputFormat, weights.getFormat(), accType);
+    }
+#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+    throw std::invalid_argument("MXFP8 Not supported on MoltenVK");
+#endif
+    if (biases.getFormat() != VK_FORMAT_R32_SFLOAT || inputZeroPoint != 0 || weightZeroPoint != 0) {
+        throw std::invalid_argument("MXFP8 CONV2D requires FP32 bias and zero zero-points");
+    }
+    if (outputFormat != VK_FORMAT_R32_SFLOAT || accType != 3) {
+        throw std::invalid_argument("MXFP8 CONV2D requires FP32 output and accumulation");
+    }
+    const auto *outType = getTosaArithmeticTypeInfo(outputFormat, IntegerInterpretation::Signed);
+    const auto *accTypeInfo = getArithmeticTypeInfo(accScalarType(accType));
+    return pipelineCache->lookup("conv2d_mxfp", {getMxfp8OperandShaderType(input.getFormat(), inputScaled),
+                                                 getMxfp8OperandShaderType(weights.getFormat(), weightsScaled),
+                                                 outType->glslType, accTypeInfo->glslType});
 }
 
 void Conv2D::cmdDispatch(VkCommandBuffer commandBuffer) {

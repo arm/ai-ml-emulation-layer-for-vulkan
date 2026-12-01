@@ -418,6 +418,11 @@ class Conv2D : public ComputePipeline {
                                    VkFormat outputFormat, VkFormat weightsFormat, uint32_t accType);
 
   private:
+    static SpirvBinary selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                   const TensorDescriptor &output, const TensorDescriptor &weights,
+                                   const TensorDescriptor &biases, int8_t inputZeroPoint, int8_t weightZeroPoint,
+                                   uint32_t accType);
+
     struct PushConstant {
         int32_t inputZeroPoint;
         int32_t weightZeroPoint;
