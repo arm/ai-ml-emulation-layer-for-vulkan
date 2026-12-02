@@ -140,13 +140,17 @@ OpGraphEndARM
         resource.sType = VK_STRUCTURE_TYPE_DATA_GRAPH_PIPELINE_RESOURCE_INFO_ARM;
         resource.pNext = &ordinaryDescription;
         pipeline.makeDescriptorSetBinding(resource);
-        spvtools::opt::GraphPassExtInst pass(pipeline, {});
-        try {
-            pass.Run(ir.get());
-            FAIL() << "Expected a mismatched graph resource to be rejected";
-        } catch (const std::invalid_argument &error) {
-            EXPECT_STREQ(error.what(), "Block-scaled graph resource does not match its SPIR-V tensor type");
-        }
+        VkResult failureResult = VK_SUCCESS;
+        spvtools::opt::GraphPassExtInst pass(pipeline, {}, failureResult);
+        std::string diagnostic;
+        pass.SetMessageConsumer(
+            [&](spv_message_level_t level, const char *, const spv_position_t &, const char *message) {
+                EXPECT_EQ(level, SPV_MSG_ERROR);
+                diagnostic = message;
+            });
+        EXPECT_EQ(pass.Run(ir.get()), spvtools::opt::Pass::Status::Failure);
+        EXPECT_EQ(failureResult, VK_ERROR_UNKNOWN);
+        EXPECT_EQ(diagnostic, "Block-scaled graph resource does not match its SPIR-V tensor type");
     }
 }
 #endif

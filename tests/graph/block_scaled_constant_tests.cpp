@@ -324,8 +324,10 @@ OpGraphEndARM
                                      nullptr);
     pipeline.makeConstTensor(constant);
 
-    spvtools::opt::GraphPassExtInst pass(pipeline, {});
-    EXPECT_THROW(pass.Run(ir.get()), std::invalid_argument);
+    VkResult failureResult = VK_SUCCESS;
+    spvtools::opt::GraphPassExtInst pass(pipeline, {}, failureResult);
+    EXPECT_EQ(pass.Run(ir.get()), spvtools::opt::Pass::Status::Failure);
+    EXPECT_EQ(failureResult, VK_ERROR_UNKNOWN);
 }
 #endif
 

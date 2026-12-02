@@ -20,18 +20,32 @@ using namespace mlsdk::el::log;
 namespace spvtools::opt {
 
 Pass::Status GraphPassExtInst::Process() {
-    GraphExtInstContext loweringContext{*context(), graphPipeline};
-    std::unordered_map<const GraphExtInstSetDescriptor *, std::unique_ptr<GraphExtInstDecoder>> decoderCache;
-    Decoders decoders;
-    for (const auto &[id, descriptor] : imports) {
-        auto &decoder = decoderCache[descriptor];
-        if (!decoder) {
-            decoder = descriptor->createDecoder(loweringContext);
+    failureResult = VK_ERROR_UNKNOWN;
+    try {
+        GraphExtInstContext loweringContext{*context(), graphPipeline};
+        std::unordered_map<const GraphExtInstSetDescriptor *, std::unique_ptr<GraphExtInstDecoder>> decoderCache;
+        Decoders decoders;
+        for (const auto &[id, descriptor] : imports) {
+            auto &decoder = decoderCache[descriptor];
+            if (!decoder) {
+                decoder = descriptor->createDecoder(loweringContext);
+            }
+            decoders.emplace(id, decoder.get());
         }
-        decoders.emplace(id, decoder.get());
+        handleGraphs(loweringContext, decoders);
+        return Status::SuccessWithChange;
+    } catch (const std::bad_alloc &) {
+        failureResult = VK_ERROR_OUT_OF_HOST_MEMORY;
+    } catch (const std::exception &error) {
+        if (consumer()) {
+            consumer()(SPV_MSG_ERROR, nullptr, {}, error.what());
+        }
+    } catch (...) {
+        if (consumer()) {
+            consumer()(SPV_MSG_ERROR, nullptr, {}, "Unknown graph lowering error");
+        }
     }
-    handleGraphs(loweringContext, decoders);
-    return Status::SuccessWithChange;
+    return Status::Failure;
 }
 
 void GraphPassExtInst::handleGraphs(GraphExtInstContext &loweringContext, const Decoders &decoders) {

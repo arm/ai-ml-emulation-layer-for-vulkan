@@ -904,6 +904,7 @@ class GraphLayer : public VulkanLayerImpl {
                 const auto instructionSetImports = spvtools::opt::analyzeGraphModule(spirvCode, spirvSize);
 
                 // Create optimizer
+                VkResult loweringFailure = VK_ERROR_UNKNOWN;
                 spvtools::Optimizer optimizer{SPV_ENV_UNIVERSAL_1_6};
                 optimizer.SetMessageConsumer(sprivMessageConsumer);
 
@@ -919,7 +920,8 @@ class GraphLayer : public VulkanLayerImpl {
                     pipeline->profilingPipelineKind = ProfilingPipelineKind::GRAPH_OP;
                 }
 
-                optimizer.RegisterPass(spvtools::createGraphPass(*graphPipeline, instructionSetImports.extInstImports));
+                optimizer.RegisterPass(
+                    spvtools::createGraphPass(*graphPipeline, instructionSetImports.extInstImports, loweringFailure));
 
                 // Run passes
                 spvtools::OptimizerOptions options;
@@ -927,7 +929,7 @@ class GraphLayer : public VulkanLayerImpl {
                 std::vector<uint32_t> optimizedModule;
                 if (!optimizer.Run(spirvCode, spirvSize, &optimizedModule, options)) {
                     graphLog(Severity::Error) << "Failed to run optimizer passes" << std::endl;
-                    return VK_ERROR_UNKNOWN;
+                    return loweringFailure;
                 }
 
                 // Create constants descriptor sets
