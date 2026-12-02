@@ -616,17 +616,23 @@ TEST_F(MxGraphs, Conv2DGeometryAndTiling) {
     }
 }
 
-TEST_F(MxGraphs, Conv2DRejectsMismatchedMetadata) {
+TEST_F(MxGraphs, Conv2DRejectsMismatchedMetadataAndZeroPoints) {
     auto &input = ones(e4m3, {1, 1, 1, 64}, {127, 128});
     auto &weight = ones(e5m2, {1, 1, 1, 64}, {128, 127});
     auto &bias = tensor(VK_FORMAT_R32_SFLOAT, {1});
     auto &output = tensor(VK_FORMAT_R32_SFLOAT, {1, 1, 1, 1});
     const Bindings bindings{&input, &weight, &bias, &output};
     const auto original = graphSource(bindings);
-    const std::array<std::pair<std::string, std::string>, 5> edits{{
+    const std::array<std::pair<std::string, std::string>, 9> edits{{
         {"%u32val = OpConstant %u32 32", "%u32val = OpConstant %u32 16"},
         {"%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8", "%mx_e4 = OpTypeTensorScaledBlockARM %e5 %e8"},
         {"%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8", "%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e4"},
+        {"%zp0 = OpConstantNull %zp_type0", "%half = OpConstant %f32 0.5\n%zp0 = OpConstantComposite %zp_type0 %half"},
+        {"%zp1 = OpConstantNull %zp_type0", "%half = OpConstant %f32 0.5\n%zp1 = OpConstantComposite %zp_type0 %half"},
+        {"%zp0 = OpConstantNull %zp_type0",
+         "%wrong = OpTypeTensorARM %e4 %u1 %one_shape\n%zp0 = OpConstantNull %wrong"},
+        {"%zp1 = OpConstantNull %zp_type0",
+         "%wrong = OpTypeTensorARM %e5 %u1 %one_shape\n%zp1 = OpConstantNull %wrong"},
         {"%type0 = OpTypeTensorARM %mx_e4", "%type0 = OpTypeTensorARM %e4"},
         {"%dim0_3 = OpConstant %u32 64", "%dim0_3 = OpConstant %u32 32"},
     }};

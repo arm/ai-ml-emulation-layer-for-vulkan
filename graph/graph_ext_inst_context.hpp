@@ -71,6 +71,8 @@ class GraphExtInstContext {
 
     bool getBoolConstant(const Operand &operand);
 
+    int8_t getConstZeroPoint(const Operand &operand, const mlsdk::el::compute::TensorDescriptor &dataTensor) const;
+
     template <typename T> std::vector<T> getConstVector(const Operand &operand) const {
         return getConstVector<T>(operand.AsId());
     }
