@@ -73,6 +73,7 @@
 
 ### Bug Fixes
 
+- Allow strided copies between tensors created with transfer-only usage.
 - Standard `CONV2D` rounds products to nearest-even for FP16 accumulation.
 - With FP32 accumulation and FP16 or BF16 output, `CONV2D`, `CONV3D`,
   `DEPTHWISE_CONV2D`, and `TRANSPOSE_CONV2D` round to output precision before
