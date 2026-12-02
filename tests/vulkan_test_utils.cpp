@@ -116,24 +116,58 @@ std::shared_ptr<Device> createDevice() {
         layers.emplace_back("VK_LAYER_KHRONOS_validation");
     }
 
-    // Enable base features
-    vk::PhysicalDeviceFeatures baseFeatures = {};
-    baseFeatures.robustBufferAccess = VK_TRUE;
-    baseFeatures.shaderInt64 = VK_TRUE;
-    baseFeatures.shaderFloat64 = VK_TRUE;
-
-    // Create the features2 wrapper
-    vk::PhysicalDeviceFeatures2 features2 = {};
-    features2.setFeatures(baseFeatures);
-    vk::PhysicalDeviceTensorFeaturesARM tensorFeatures{};
-    tensorFeatures.setTensors(true).setTensorNonPacked(true).setShaderTensorAccess(true);
-    features2.setPNext(&tensorFeatures);
-
     auto context = std::make_shared<vk::raii::Context>();
     auto instance = std::make_shared<Instance>(context, layers);
     auto physicalDevice = std::make_shared<PhysicalDevice>(instance, extensions);
+    const auto &vkPhysicalDevice = &(*physicalDevice);
+    const auto available = vkPhysicalDevice.enumerateDeviceExtensionProperties();
+    for (const char *name : {VK_KHR_MAINTENANCE_5_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                             VK_EXT_SHADER_REPLICATED_COMPOSITES_EXTENSION_NAME}) {
+        if (utils::hasExtension(available, name)) {
+            extensions.push_back(name);
+        }
+    }
 
-    return std::make_shared<Device>(physicalDevice, extensions, &features2);
+    const auto supported =
+        vkPhysicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features,
+                                      vk::PhysicalDeviceVulkan13Features, vk::PhysicalDeviceTensorFeaturesARM,
+                                      vk::PhysicalDeviceDataGraphFeaturesARM,
+                                      vk::PhysicalDeviceShaderReplicatedCompositesFeaturesEXT>();
+    auto features = decltype(supported){};
+    auto &core = features.get<vk::PhysicalDeviceFeatures2>().features;
+    const auto &coreSupport = supported.get<vk::PhysicalDeviceFeatures2>().features;
+    core.robustBufferAccess = coreSupport.robustBufferAccess;
+    core.shaderInt16 = coreSupport.shaderInt16;
+    core.shaderInt64 = coreSupport.shaderInt64;
+    core.shaderFloat64 = coreSupport.shaderFloat64;
+    auto &v12 = features.get<vk::PhysicalDeviceVulkan12Features>();
+    const auto &v12Support = supported.get<vk::PhysicalDeviceVulkan12Features>();
+    v12.vulkanMemoryModel = v12Support.vulkanMemoryModel;
+    v12.bufferDeviceAddress = v12Support.bufferDeviceAddress;
+    v12.shaderInt8 = v12Support.shaderInt8;
+    v12.shaderFloat16 = v12Support.shaderFloat16;
+    features.get<vk::PhysicalDeviceVulkan13Features>().synchronization2 =
+        supported.get<vk::PhysicalDeviceVulkan13Features>().synchronization2;
+    auto &tensors = features.get<vk::PhysicalDeviceTensorFeaturesARM>();
+    const auto &tensorSupport = supported.get<vk::PhysicalDeviceTensorFeaturesARM>();
+    tensors.tensors = tensorSupport.tensors;
+    tensors.tensorNonPacked = tensorSupport.tensorNonPacked;
+    tensors.shaderTensorAccess = tensorSupport.shaderTensorAccess;
+    tensors.descriptorBindingStorageTensorUpdateAfterBind = tensorSupport.descriptorBindingStorageTensorUpdateAfterBind;
+    auto &graph = features.get<vk::PhysicalDeviceDataGraphFeaturesARM>();
+    const auto &graphSupport = supported.get<vk::PhysicalDeviceDataGraphFeaturesARM>();
+    graph.dataGraph = graphSupport.dataGraph;
+    graph.dataGraphShaderModule = graphSupport.dataGraphShaderModule;
+    graph.dataGraphUpdateAfterBind = graphSupport.dataGraphUpdateAfterBind;
+    graph.dataGraphSpecializationConstants = graphSupport.dataGraphSpecializationConstants;
+    if (utils::hasExtension(available, VK_EXT_SHADER_REPLICATED_COMPOSITES_EXTENSION_NAME)) {
+        features.get<vk::PhysicalDeviceShaderReplicatedCompositesFeaturesEXT>().shaderReplicatedComposites =
+            supported.get<vk::PhysicalDeviceShaderReplicatedCompositesFeaturesEXT>().shaderReplicatedComposites;
+    } else {
+        features.unlink<vk::PhysicalDeviceShaderReplicatedCompositesFeaturesEXT>();
+    }
+
+    return std::make_shared<Device>(physicalDevice, extensions, &features.get<vk::PhysicalDeviceFeatures2>());
 }
 
 ProfilingGraph makeMaxPoolProfilingGraph(std::shared_ptr<Device> &device) {

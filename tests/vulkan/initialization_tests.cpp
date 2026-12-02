@@ -105,7 +105,7 @@ createDevice(vk::raii::Instance &instance, const std::vector<const char *> &enab
             continue;
         }
 
-        const vk::DeviceCreateInfo deviceCreateInfo{
+        vk::DeviceCreateInfo deviceCreateInfo{
             {},                                             // flags
             static_cast<uint32_t>(queueCreateInfo.size()),  // queue create info count
             queueCreateInfo.data(),                         // queue create infos
@@ -114,6 +114,15 @@ createDevice(vk::raii::Instance &instance, const std::vector<const char *> &enab
             static_cast<uint32_t>(deviceExtensions.size()), // enabled extension count
             deviceExtensions.data(),                        // enabled extensions
         };
+
+        vk::PhysicalDeviceTensorFeaturesARM tensors{};
+        if (std::any_of(deviceExtensions.begin(), deviceExtensions.end(), [](const char *extension) {
+                return std::strcmp(extension, VK_ARM_TENSORS_EXTENSION_NAME) == 0;
+            })) {
+            tensors.tensors = VK_TRUE;
+            tensors.shaderTensorAccess = VK_TRUE;
+            deviceCreateInfo.pNext = &tensors;
+        }
 
         return {vk::raii::Device{physicalDevice, deviceCreateInfo}, physicalDevice};
     };
@@ -278,6 +287,10 @@ TEST(MLEmulationLayerForVulkan, CreateDeviceWithUnifiedFeatureStructs) {
     vk::PhysicalDeviceVulkan12Features unified12{};
     unified12.shaderFloat16 = VK_TRUE;
     unified12.pNext = &unified13;
+    auto graphFeatures = (&(*physicalDevice))
+                             .getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTensorFeaturesARM,
+                                           vk::PhysicalDeviceDataGraphFeaturesARM>();
+    unified13.pNext = &graphFeatures.get<vk::PhysicalDeviceTensorFeaturesARM>();
     vk::PhysicalDeviceVulkan11Features unified11{};
     unified11.pNext = &unified12;
     vk::PhysicalDeviceFeatures2 features2{};
@@ -304,6 +317,10 @@ TEST(MLEmulationLayerForVulkan, CreateDeviceWithIndividualPromotedFeatureStructs
 
     vk::PhysicalDeviceShaderFloat16Int8Features individualFloat16Int8{};
     individualFloat16Int8.shaderFloat16 = VK_TRUE;
+    auto graphFeatures = (&(*physicalDevice))
+                             .getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTensorFeaturesARM,
+                                           vk::PhysicalDeviceDataGraphFeaturesARM>();
+    individualFloat16Int8.pNext = &graphFeatures.get<vk::PhysicalDeviceTensorFeaturesARM>();
     vk::PhysicalDeviceFeatures2 features2{};
     features2.pNext = &individualFloat16Int8;
 

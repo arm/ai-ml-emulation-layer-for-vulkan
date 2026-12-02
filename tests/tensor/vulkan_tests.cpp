@@ -40,11 +40,15 @@ vk::raii::Device createTensors2Device(const std::shared_ptr<Device> &device, boo
     tensorFeatures.tensorNonPacked = VK_TRUE;
     tensorFeatures.tensors = VK_TRUE;
     VkPhysicalDeviceVulkan12Features vulkan12{};
+    vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    vulkan12.bufferDeviceAddress =
+        physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features>()
+            .get<vk::PhysicalDeviceVulkan12Features>()
+            .bufferDeviceAddress;
+    tensorFeatures.pNext = &vulkan12;
     if (enable8BitStorage) {
-        vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
         vulkan12.storageBuffer8BitAccess = VK_TRUE;
         vulkan12.shaderInt8 = VK_TRUE;
-        tensorFeatures.pNext = &vulkan12;
     }
     const VkPhysicalDeviceTensors2FeaturesARM features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSORS_2_FEATURES_ARM,
                                                        &tensorFeatures, VK_FALSE, VK_TRUE};

@@ -140,7 +140,10 @@ class MxShaders : public testing::Test {
         tensors.tensorNonPacked = VK_TRUE;
         tensors.shaderTensorAccess = VK_TRUE;
         tensors.pNext = &tensors2;
-        features.pNext = &tensors;
+        vk::PhysicalDeviceVulkan12Features vulkan12{};
+        vulkan12.bufferDeviceAddress = VK_TRUE;
+        vulkan12.pNext = &tensors;
+        features.pNext = &vulkan12;
         device = std::make_shared<utilities::Device>(physical, extensions, &features);
     }
 

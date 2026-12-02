@@ -4,6 +4,7 @@
  *
  */
 
+#include "mlel/utils.hpp"
 #include <gtest/gtest.h>
 
 #include "test_utils.hpp"
@@ -52,6 +53,22 @@ std::shared_ptr<Device> createDevice() {
     auto instance = std::make_shared<Instance>(context, layers);
     auto physicalDevice = std::make_shared<PhysicalDevice>(instance, extensions);
 
+    const auto &physical = &(*physicalDevice);
+    const auto available = physical.enumerateDeviceExtensionProperties();
+    for (const char *name : {VK_KHR_MAINTENANCE_5_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME}) {
+        if (mlsdk::el::utils::hasExtension(available, name)) {
+            extensions.push_back(name);
+        }
+    }
+    vk::PhysicalDeviceSynchronization2Features synchronization{};
+    synchronization.synchronization2 = VK_TRUE;
+    vk::PhysicalDeviceDataGraphOpticalFlowFeaturesARM opticalFlow{};
+    opticalFlow.dataGraphOpticalFlow = VK_TRUE;
+    opticalFlow.pNext = &synchronization;
+    vk::PhysicalDeviceDataGraphFeaturesARM graph{};
+    graph.dataGraph = VK_TRUE;
+    graph.pNext = &opticalFlow;
+    features2.pNext = &graph;
     return std::make_shared<Device>(physicalDevice, extensions, &features2);
 }
 
