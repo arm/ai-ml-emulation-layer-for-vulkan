@@ -18,8 +18,8 @@ namespace spvtools::opt {
 
 class GraphPassExtInst final : public Pass {
   public:
-    GraphPassExtInst(GraphPipeline &_graphPipeline, GraphExtInstImports imports)
-        : graphPipeline{_graphPipeline}, imports{std::move(imports)} {}
+    GraphPassExtInst(GraphPipeline &_graphPipeline, GraphExtInstImports imports, VkResult &failureResult)
+        : graphPipeline{_graphPipeline}, imports{std::move(imports)}, failureResult{failureResult} {}
     ~GraphPassExtInst() override = default;
     const char *name() const override { return "graph-pass-extinst"; }
 
@@ -32,14 +32,16 @@ class GraphPassExtInst final : public Pass {
 
     GraphPipeline &graphPipeline;
     GraphExtInstImports imports;
+    VkResult &failureResult;
 };
 
 } // namespace spvtools::opt
 
 namespace spvtools {
 
-inline Optimizer::PassToken createGraphPass(opt::GraphPipeline &graphPipeline, opt::GraphExtInstImports imports) {
-    return Optimizer::PassToken{MakeUnique<opt::GraphPassExtInst>(graphPipeline, std::move(imports))};
+inline Optimizer::PassToken createGraphPass(opt::GraphPipeline &graphPipeline, opt::GraphExtInstImports imports,
+                                            VkResult &failureResult) {
+    return Optimizer::PassToken{MakeUnique<opt::GraphPassExtInst>(graphPipeline, std::move(imports), failureResult)};
 }
 
 } // namespace spvtools
