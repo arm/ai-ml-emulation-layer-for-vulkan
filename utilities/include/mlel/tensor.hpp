@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright 2023-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-FileCopyrightText: Copyright 2023-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * SPDX-License-Identifier: Apache-2.0
  *
  */
@@ -51,11 +51,10 @@ class Shape {
 
 class Tensor {
   public:
-    // Set useForCopy to make this tensor having the buffer bit set in BufferInfo struct
     Tensor(const std::shared_ptr<Device> &_device, const Shape &shape, const std::vector<uint8_t> &data = {},
-           bool useForCopy = false);
+           vk::TensorUsageFlagsARM usage = vk::TensorUsageFlagBitsARM::eDataGraph);
     Tensor(const std::shared_ptr<Device> &_device, const Shape &shape, const uint8_t *pointer, size_t size,
-           bool useForCopy = false);
+           vk::TensorUsageFlagsARM usage = vk::TensorUsageFlagBitsARM::eDataGraph);
 
     vk::TensorARM const &operator&() const { return *tensor; }
 
@@ -153,7 +152,7 @@ class Tensor {
         return true;
     }
 
-    vk::raii::TensorARM createTensor(bool useForCopy) const;
+    vk::raii::TensorARM createTensor(vk::TensorUsageFlagsARM usage) const;
     std::shared_ptr<vk::raii::DeviceMemory> allocateTensorMemory() const;
     vk::MemoryRequirements getTensorMemoryRequirements() const;
     void *bindAndMapTensor() const;

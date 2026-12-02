@@ -77,9 +77,16 @@ class TensorSpecialization {
     std::vector<uint32_t> values;
 };
 
+inline std::shared_ptr<utilities::Tensor> makeShaderTensor(const std::shared_ptr<utilities::Device> &device,
+                                                           const utilities::Shape &shape,
+                                                           vk::TensorUsageFlagsARM extraUsage = {}) {
+    return std::make_shared<utilities::Tensor>(device, shape, nullptr, 0,
+                                               vk::TensorUsageFlagBitsARM::eShader | extraUsage);
+}
+
 inline std::shared_ptr<utilities::Tensor> makeTestTensor(const std::shared_ptr<utilities::Device> &device,
                                                          const utilities::Shape &shape, uint8_t fill = 0xa5) {
-    auto tensor = std::make_shared<utilities::Tensor>(device, shape);
+    auto tensor = makeShaderTensor(device, shape);
     std::memset(tensor->data(), fill, tensor->size());
     return tensor;
 }
