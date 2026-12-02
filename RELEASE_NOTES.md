@@ -71,6 +71,14 @@
 
 ### Bug Fixes
 
+- Standard `CONV2D` rounds products to nearest-even for FP16 accumulation.
+- With FP32 accumulation and FP16 or BF16 output, `CONV2D`, `CONV3D`,
+  `DEPTHWISE_CONV2D`, and `TRANSPOSE_CONV2D` round to output precision before
+  adding bias. Transpose convolution now adds bias after the dot product.
+- `CAST` uses round-to-nearest-even for conversions to FP16. `AVG_POOL2D`,
+  `REDUCE_SUM`, `REDUCE_PRODUCT`, and bilinear `RESIZE` use round-to-nearest-even
+  when storing BF16 results. Elementwise unary operators also round computed
+  BF16 results to nearest-even and preserve NaN inputs.
 - Fixed temporary inline shader module cleanup on pipeline-creation failures,
   propagated shader-creation errors, and initialized failed pipeline outputs to
   null handles.

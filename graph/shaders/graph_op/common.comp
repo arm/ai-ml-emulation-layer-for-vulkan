@@ -426,7 +426,7 @@ bfloat16_t encode_from_f32_rne(float x, bfloat16_t)
 
 float16_t encode_from_f32_rne(float x, float16_t)
 {
-    return float16_t(x);
+    return float16_t(round_to_precision(x, float16_t(0)));
 }
 
 bfloat16_t encode_from_f16_rne(float16_t x, bfloat16_t)
@@ -609,8 +609,3 @@ bool encode_from_f32(float x, bool)
      (typeTag) == TYPE_INT16 ? storageType(int16_t(compValue)) : \
      (typeTag) == TYPE_INT32 ? storageType(int32_t(compValue)) : \
      (typeTag) == TYPE_INT64 ? storageType(int64_t(compValue)) : storageType(compValue))
-
-#define CONV_TO_ACC_INPUT(value) DECODE_STORAGE_TO_COMP(value, TYPE_IN, ACC_T)
-#define CONV_TO_ACC_WEIGHT(value) DECODE_STORAGE_TO_COMP(value, TYPE_WEIGHT, ACC_T)
-#define CONV_TO_ACC_BIAS(value) DECODE_STORAGE_TO_COMP(value, TYPE_OUT, ACC_T)
-#define CONV_ACC_TO_OUT(value) ENCODE_COMP_TO_STORAGE(value, OUT_T, TYPE_OUT)

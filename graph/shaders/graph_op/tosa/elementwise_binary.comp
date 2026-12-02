@@ -10,12 +10,6 @@
 
 #define COMP_T %in_t_comp%
 
-#if IS_BFLOAT(TYPE_IN)
-    #define OUT_COMP_T float
-#else
-    #define OUT_COMP_T COMP_T
-#endif
-
 layout(local_size_x = %warpX%) in;
 
 layout(push_constant) uniform PushConstants {
@@ -68,78 +62,65 @@ bool max(bool a, bool b){
 }
 
 #if IS_FLOAT(TYPE_IN) || IS_REDUCED_FLOAT(TYPE_IN)
-OUT_COMP_T power(COMP_T base, COMP_T exponent) {
+COMP_T power(COMP_T base, COMP_T exponent) {
     // Positive numbers can be passed directly to pow()
     if (base >= COMP_T(0)) {
-        return OUT_COMP_T(pow(base, exponent));
+        return COMP_T(pow(base, exponent));
     } else {
         // If exponent is power of 2.0, then output should be a positive number
         if (mod(exponent, COMP_T(2.0)) == COMP_T(0.0)) {
-            return OUT_COMP_T(pow(-base, exponent));
+            return COMP_T(pow(-base, exponent));
         }
         // If exponent is power of 1.0, then output should be a negative number
         else if (mod(exponent, COMP_T(1.0)) == COMP_T(0.0)) {
-            return OUT_COMP_T(-pow(-base, exponent));
+            return COMP_T(-pow(-base, exponent));
         }
         // Else output should be NaN
         else {
-            return OUT_COMP_T(NAN);
+            return COMP_T(NAN);
         }
     }
 }
 
-#if IS_BFLOAT(TYPE_IN)
-OUT_COMP_T power(IN_T base, IN_T exponent) {
-    return power(decode_to_f32(base), decode_to_f32(exponent));
-}
 #endif
 
-#if IS_FLOAT8(TYPE_IN)
-OUT_COMP_T power(IN_T base, IN_T exponent) {
-    return power(COMP_T(decode_float8_to_f16(uint8_t(base), TYPE_IN)),
-                 COMP_T(decode_float8_to_f16(uint8_t(exponent), TYPE_IN)));
-}
-#endif
-
-#endif
-
-OUT_COMP_T applyMin(COMP_T a, COMP_T b, uint nanMode)
+COMP_T applyMin(COMP_T a, COMP_T b, uint nanMode)
 {
 #if IS_FLOAT(TYPE_IN) || IS_REDUCED_FLOAT(TYPE_IN)
 #if IS_REDUCED_FLOAT(TYPE_IN)
-    return OUT_COMP_T(tosa_min_nan_f32(float(a), float(b), nanMode));
+    return COMP_T(tosa_min_nan_f32(float(a), float(b), nanMode));
 #else
     if (isnan(float(a))) {
-        return (nanMode == NAN_MODE_PROPAGATE) ? OUT_COMP_T(a) : OUT_COMP_T(b);
+        return (nanMode == NAN_MODE_PROPAGATE) ? COMP_T(a) : COMP_T(b);
     }
     else if (isnan(float(b))) {
-        return (nanMode == NAN_MODE_PROPAGATE) ? OUT_COMP_T(b) : OUT_COMP_T(a);
+        return (nanMode == NAN_MODE_PROPAGATE) ? COMP_T(b) : COMP_T(a);
     }
 
-    return OUT_COMP_T(min(a, b));
+    return COMP_T(min(a, b));
 #endif
 #else
-    return OUT_COMP_T(min(a, b));
+    return COMP_T(min(a, b));
 #endif
 }
 
-OUT_COMP_T applyMax(COMP_T a, COMP_T b, uint nanMode)
+COMP_T applyMax(COMP_T a, COMP_T b, uint nanMode)
 {
 #if IS_FLOAT(TYPE_IN) || IS_REDUCED_FLOAT(TYPE_IN)
 #if IS_REDUCED_FLOAT(TYPE_IN)
-    return OUT_COMP_T(tosa_max_nan_f32(float(a), float(b), nanMode));
+    return COMP_T(tosa_max_nan_f32(float(a), float(b), nanMode));
 #else
     if (isnan(float(a))) {
-        return (nanMode == NAN_MODE_PROPAGATE) ? OUT_COMP_T(a) : OUT_COMP_T(b);
+        return (nanMode == NAN_MODE_PROPAGATE) ? COMP_T(a) : COMP_T(b);
     }
     else if (isnan(float(b))) {
-        return (nanMode == NAN_MODE_PROPAGATE) ? OUT_COMP_T(b) : OUT_COMP_T(a);
+        return (nanMode == NAN_MODE_PROPAGATE) ? COMP_T(b) : COMP_T(a);
     }
 
-    return OUT_COMP_T(max(a, b));
+    return COMP_T(max(a, b));
 #endif
 #else
-    return OUT_COMP_T(max(a, b));
+    return COMP_T(max(a, b));
 #endif
 }
 

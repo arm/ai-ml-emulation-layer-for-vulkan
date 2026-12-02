@@ -30,27 +30,11 @@ void main() {
 
 #if IS_BOOL(TYPE_OUT)
     OUT_T outValue = OUT_T(value != IN_COMP_T(0));
+#elif TYPE_IN == TYPE_OUT && (TYPE_OUT == TYPE_HALF || IS_BFLOAT(TYPE_OUT))
+    // Graph copies also use CAST. Preserve floating-point payloads bit for bit.
+    OUT_T outValue = rawValue;
 #elif TYPE_OUT == TYPE_HALF
-    // Native FP16 conversions can saturate on overflow. TOSA requires infinity
-    // after rounding overflows the destination range. The RNE boundary is 65520,
-    // halfway between the largest finite FP16 value (65504) and 65536.
-    OUT_T outValue;
-    if (float(value) >= 65520.0) {
-        outValue = OUT_T(INF);
-    } else if (float(value) <= -65520.0) {
-        outValue = OUT_T(-INF);
-    } else {
-#if IS_INTEGER(TYPE_IN)
-        // Every integer in this range is exact in FP32. Round its 23 fraction
-        // bits to FP16's 10 using RNE, so the final native conversion is exact
-        // even on devices that convert integers to FP16 using round-to-zero.
-        uint rawFloatValue = floatBitsToUint(float(value));
-        uint roundedValue = (rawFloatValue + 0xFFFu + ((rawFloatValue >> 13) & 1u)) & ~0x1FFFu;
-        outValue = OUT_T(uintBitsToFloat(roundedValue));
-#else
-        outValue = OUT_T(value);
-#endif
-    }
+    OUT_T outValue = encode_from_f32_rne(float(value), float16_t(0));
 #elif IS_INTEGER(TYPE_OUT) && (IS_FLOAT(TYPE_IN) || IS_REDUCED_FLOAT(TYPE_IN))
     float fvalue = float(value);
     OUT_T outValue;

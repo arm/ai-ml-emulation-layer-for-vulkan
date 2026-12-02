@@ -23,14 +23,16 @@ macro(mlel_add_graph_op_source SOURCE)
     get_filename_component(NAME "${SOURCE}" NAME)
     set(OUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}")
 
-    set(MX_HEADER "")
+    set(OP_HEADER "")
     if(NAME MATCHES "_mxfp\\.comp$")
-        set(MX_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/mxfp_common.comp")
+        set(OP_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/mxfp_common.comp")
+    elseif(NAME MATCHES "^(conv2d|conv3d|depthwise_conv2d|transpose_conv2d)\\.comp$")
+        set(OP_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/convolution.glsl")
     endif()
     add_custom_command(
         OUTPUT "${OUT_FILE}"
-        COMMAND ${CMAKE_COMMAND} -E cat "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${MX_HEADER} "${SOURCE}" > "${OUT_FILE}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${MX_HEADER} "${SOURCE}")
+        COMMAND ${CMAKE_COMMAND} -E cat "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${OP_HEADER} "${SOURCE}" > "${OUT_FILE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/graph_op/common.comp" ${OP_HEADER} "${SOURCE}")
     add_custom_target("mlel_generate_shader_${NAME}" DEPENDS "${OUT_FILE}")
     add_dependencies(mlel_generate_shader_comp "mlel_generate_shader_${NAME}")
     list(APPEND GLSL_SOURCES "${OUT_FILE}")
@@ -258,10 +260,16 @@ macro(mlel_spv_reduce NAME INIT OPERATION TYPES)
         string(TOUPPER "reduce_${NAME}" OP_NAME)
         set(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/reduce_${OP_NAME}_${TYPE}.spv")
 
+        set(OUTPUT_ENCODER ENCODE_COMP_TO_STORAGE)
+        if(OP_NAME MATCHES "^REDUCE_(SUM|PRODUCT)$")
+            set(OUTPUT_ENCODER ENCODE_COMP_TO_STORAGE_RNE)
+        endif()
+
         mlel_generate_glsl(
             INPUT ${INPUT}
             OUTPUT ${OUTPUT}
             REPLACE "warpX=${WARP1D}"
+            REPLACE "output_encoder=${OUTPUT_ENCODER}"
             REPLACE "init=\"${INIT}\""
             REPLACE "in_out_t=${TYPE}"
             REPLACE "operation=\"${OPERATION}\"")

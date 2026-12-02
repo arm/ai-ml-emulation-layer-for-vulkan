@@ -128,10 +128,15 @@ void main() {
         IN_T value;
         tensorReadARM(inputData, uint[](n, iy, ix, c), value);
 
+#if IS_BFLOAT(TYPE_OUT)
+        tensorWriteARM(outputData, index, value);
+        return;
+#else
         acc = DECODE_STORAGE_TO_COMP(value, TYPE_IN, COMP_T);
+#endif
     }
 
-    OUT_T outputValue = ENCODE_COMP_TO_STORAGE(acc, OUT_T, TYPE_OUT);
+    OUT_T outputValue = ENCODE_COMP_TO_STORAGE_RNE(acc, OUT_T, TYPE_OUT);
 
     tensorWriteARM(outputData, uint[](n, oy, ox, c), outputValue);
 }
