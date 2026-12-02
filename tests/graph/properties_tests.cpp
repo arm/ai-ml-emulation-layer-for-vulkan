@@ -318,7 +318,7 @@ TEST_F(MLEmulationLayerGraphForVulkan, GetDataGraphPipelineSessionBindPointRequi
     vk::raii::PipelineLayout pipelineLayout{&(*device), plCI};
 
     // Pipeline
-    const vk::DataGraphPipelineShaderModuleCreateInfoARM smCI{*shaderModule, "Graph Pipeline", nullptr, 0, nullptr};
+    const vk::DataGraphPipelineShaderModuleCreateInfoARM smCI{*shaderModule, "maxpool", nullptr, 0, nullptr};
     const vk::DataGraphPipelineCreateInfoARM pipelineCI{
         {}, *pipelineLayout, uint32_t(resourceInfos.size()), resourceInfos.data(), &smCI};
     vk::raii::Pipeline pipeline{&(*device), nullptr, nullptr, pipelineCI};

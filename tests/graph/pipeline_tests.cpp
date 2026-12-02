@@ -510,7 +510,7 @@ TEST_F(MLEmulationLayerGraphForVulkan, PipelineCreationFeedback) {
 
     const vk::DataGraphPipelineShaderModuleCreateInfoARM shaderModuleCreateInfo{
         *shaderModule,       // shader module
-        "Graph Pipeline",    // name
+        "maxpool",           // name
         nullptr,             // specialization info
         0,                   // constant count
         nullptr,             // constants
@@ -638,7 +638,7 @@ TEST_F(MLEmulationLayerGraphForVulkan, SpecConstBoolDoesNotBlockLowering) {
 
     const vk::DataGraphPipelineShaderModuleCreateInfoARM shaderModuleCreateInfo{
         *shaderModule,       // shader module
-        "Graph Pipeline",    // name
+        "spec_arshift",      // name
         &specInfo,           // specialization info (non-null to trigger spec-const passes)
         0,                   // constant count
         nullptr,             // constants
