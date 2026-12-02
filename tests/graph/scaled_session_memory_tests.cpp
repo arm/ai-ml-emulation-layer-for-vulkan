@@ -425,7 +425,8 @@ TEST_P(ScaledSessionMemory, RejectsUnsupportedStorageWithoutRejectingMetadata) {
 
 INSTANTIATE_TEST_SUITE_P(Planners, ScaledSessionMemory, testing::Values(0, 1, 2),
                          [](const testing::TestParamInfo<int> &info) {
-                             return (std::array<const char *, 3>{"Linear", "BestFit", "Interval"}[info.param]);
+                             return (std::array<const char *, 3>{"Linear", "BestFit",
+                                                                 "Interval"}[static_cast<size_t>(info.param)]);
                          });
 } // namespace
 } // namespace mlsdk::el::compute
