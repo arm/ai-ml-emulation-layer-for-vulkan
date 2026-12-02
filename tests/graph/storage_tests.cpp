@@ -203,12 +203,21 @@ TEST_F(MLEmulationLayerGraphForVulkan, UnsignedStorageMatmul) {
 TEST_F(MLEmulationLayerGraphForVulkan, UnsignedStorageTableInterpolation) {
     const auto indices =
         storageTestTensor(device, vk::Format::eR16Uint, {4}, std::vector<uint16_t>{0x8000, 0xffff, 0, 0x7fff});
-    std::vector<uint16_t> table(513);
-    for (size_t i = 0; i < table.size(); ++i) {
-        table[i] = static_cast<uint16_t>(static_cast<int>(i) - 256);
+    std::ostringstream constants;
+    constants << R"(
+%table_size = OpConstant %u32 513
+%table_shape = OpConstantComposite %a1 %table_size
+%table_type = OpTypeTensorARM %u16 %c1 %table_shape
+)";
+    for (int i = 0; i < 513; ++i) {
+        constants << "%table_value" << i << " = OpConstant %u16 " << static_cast<uint16_t>(i - 256) << '\n';
     }
-    const auto tableTensor = storageTestTensor(device, vk::Format::eR16Uint, {513}, table);
-    runUnsignedShaderCase(device, "TABLE %in0 %in1", "", {indices, tableTensor}, vk::Format::eR32Uint, {4},
+    constants << "%table = OpConstantComposite %table_type";
+    for (int i = 0; i < 513; ++i) {
+        constants << " %table_value" << i;
+    }
+    constants << '\n';
+    runUnsignedShaderCase(device, "TABLE %in0 %table", constants.str(), {indices}, vk::Format::eR32Uint, {4},
                           std::vector<uint32_t>{0xffff8000u, 0xffffffffu, 0, 0x7fff});
 }
 
