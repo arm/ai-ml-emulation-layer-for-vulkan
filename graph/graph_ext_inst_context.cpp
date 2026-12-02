@@ -109,6 +109,28 @@ void flattenFloatComposite(const spvtools::opt::analysis::CompositeConstant *com
 
 namespace spvtools::opt {
 
+int8_t GraphExtInstContext::getConstZeroPoint(const Operand &operand, const TensorDescriptor &dataTensor) const {
+    const auto expectedFormat = isBlockScaled(dataTensor) ? VK_FORMAT_R32_SFLOAT : dataTensor.getFormat();
+    if (mlsdk::el::utils::getFormatInfo(expectedFormat)->isInteger) {
+        return getConstVector<int8_t>(operand).at(0);
+    }
+
+    const auto id = operand.AsId();
+    const auto *constant = findConstant(id);
+    const auto *tensor = constant ? constant->type()->AsTensorARM() : nullptr;
+    if (!tensor || !tensor->is_shaped() || !tensor->element_type()->AsFloat() ||
+        getVkFormat(tensor->element_type()) != expectedFormat ||
+        getConstVector<int64_t>(tensor->shape_id()) != std::vector<int64_t>{1}) {
+        throw std::invalid_argument("Zero point %" + std::to_string(id) +
+                                    " must be a constant [1] tensor of the expected floating format");
+    }
+    const auto values = getConstVector<double>(operand);
+    if (values.size() != 1 || values[0] != 0.0) {
+        throw std::invalid_argument("Floating zero point %" + std::to_string(id) + " must be exactly zero");
+    }
+    return 0;
+}
+
 void GraphExtInstContext::handleGraphConstants() {
     for (const auto &instruction : irContext.module()->types_values()) {
         switch (instruction.opcode()) {

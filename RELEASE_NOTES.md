@@ -17,7 +17,8 @@
   non-Darwin builds. Input, weights, or both can use FP8/E8M0 `[32]` blocks.
   Enable `VMEL_ENABLE_TOSA_1X` and use matching draft Headers and Tools with
   the scaled-type optimizer fix.
-- Support FP16 and BF16 outputs with matching or FP32 accumulation.
+- Support FP16 and BF16 outputs with matching or FP32 accumulation. Each
+  block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
 
 ### Tensor Support
 

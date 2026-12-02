@@ -434,18 +434,20 @@ void GraphTosaExtInst::handleConv2D(const Instruction *opExtInst, const std::str
     const auto &inputId = opExtInst->GetInOperand(7);
     const auto &weightId = opExtInst->GetInOperand(8);
     const auto &biasId = opExtInst->GetInOperand(9);
-    const auto &inputZeroPoint = context.getConstVector<int8_t>(opExtInst->GetInOperand(10));
-    const auto &weightZeroPoint = context.getConstVector<int8_t>(opExtInst->GetInOperand(11));
+    const auto input = context.getTensor(inputId);
+    const auto weight = context.getTensor(weightId);
+    const auto inputZeroPoint = context.getConstZeroPoint(opExtInst->GetInOperand(10), *input);
+    const auto weightZeroPoint = context.getConstZeroPoint(opExtInst->GetInOperand(11), *weight);
 
     graphLog(Severity::Info) << "OpExtInst result=%" << resultId << ',' << debugName << ", pad=" << pad
                              << ", stride=" << stride << ", dilation=" << dilation << ", accType=" << accType
                              << ", localBound=" << localBound << ", input=%" << inputId.AsId() << ", weight=%"
-                             << weightId.AsId() << ", bias=%" << biasId.AsId() << ", inputZeroPoint=" << inputZeroPoint
-                             << ", weightZeroPoint=" << weightZeroPoint << std::endl;
+                             << weightId.AsId() << ", bias=%" << biasId.AsId()
+                             << ", inputZeroPoint=" << int32_t(inputZeroPoint)
+                             << ", weightZeroPoint=" << int32_t(weightZeroPoint) << std::endl;
 
-    context.pipeline().makeConv2D(context.getTensor(inputId), context.getTensor(*opExtInst),
-                                  context.getTensor(weightId), context.getTensor(biasId), pad, stride, dilation,
-                                  inputZeroPoint[0], weightZeroPoint[0], accType, debugName);
+    context.pipeline().makeConv2D(input, context.getTensor(*opExtInst), weight, context.getTensor(biasId), pad, stride,
+                                  dilation, inputZeroPoint, weightZeroPoint, accType, debugName);
 }
 
 void GraphTosaExtInst::handleConv3D(const Instruction *opExtInst, const std::string &debugName) const {
