@@ -87,8 +87,7 @@ std::vector<vk::DeviceQueueCreateInfo> getQueueCreateInfo(const vk::raii::Physic
 }
 
 std::tuple<vk::raii::Device, vk::raii::PhysicalDevice>
-createDevice(vk::raii::Instance &instance, std::vector<const char *> enabledLayers = {},
-             const std::vector<const char *> &enabledExtensions = {}) {
+createDevice(vk::raii::Instance &instance, const std::vector<const char *> &enabledExtensions = {}) {
     for (const auto &physicalDevice : vk::raii::PhysicalDevices{instance}) {
         // Verify that device supports compute queues
         const auto queueCreateInfo = getQueueCreateInfo(physicalDevice, vk::QueueFlagBits::eCompute);
@@ -110,8 +109,8 @@ createDevice(vk::raii::Instance &instance, std::vector<const char *> enabledLaye
             {},                                             // flags
             static_cast<uint32_t>(queueCreateInfo.size()),  // queue create info count
             queueCreateInfo.data(),                         // queue create infos
-            static_cast<uint32_t>(enabledLayers.size()),    // enabled layer count
-            enabledLayers.data(),                           // enabled layers
+            0,                                              // enabled layer count
+            nullptr,                                        // enabled layers
             static_cast<uint32_t>(deviceExtensions.size()), // enabled extension count
             deviceExtensions.data(),                        // enabled extensions
         };
@@ -259,7 +258,7 @@ TEST(MLEmulationLayerForVulkan, EnumeratePhysicalDevices) {
 TEST(MLEmulationLayerForVulkan, CreateDevice) {
     vk::raii::Context ctx{};
     auto instance = createInstance(ctx, {"VK_LAYER_ML_Tensor_Emulation"});
-    auto [device, physicalDevice] = createDevice(instance, {"VK_LAYER_ML_Tensor_Emulation"});
+    auto [device, physicalDevice] = createDevice(instance);
 }
 
 TEST(MLEmulationLayerForVulkan, CreateDeviceWithUnifiedFeatureStructs) {
@@ -317,7 +316,7 @@ TEST(MLEmulationLayerForVulkan, CreateDeviceWithIndividualPromotedFeatureStructs
 TEST(MLEmulationLayerForVulkan, ToolingInfo) {
     vk::raii::Context ctx{};
     auto instance = createInstance(ctx, {"VK_LAYER_ML_Graph_Emulation", "VK_LAYER_ML_Tensor_Emulation"});
-    auto [device, physicalDevice] = createDevice(instance, {"VK_EXT_tooling_info"});
+    auto [device, physicalDevice] = createDevice(instance, {VK_EXT_TOOLING_INFO_EXTENSION_NAME});
 
     auto tools = physicalDevice.getToolPropertiesEXT();
 
@@ -335,7 +334,7 @@ TEST(MLEmulationLayerForVulkan, ToolingInfo) {
 TEST(MLEmulationLayerForVulkan, CheckTensorFeature) {
     vk::raii::Context ctx{};
     auto instance = createInstance(ctx, {"VK_LAYER_ML_Tensor_Emulation"});
-    auto [device, physicalDevice] = createDevice(instance, {"VK_LAYER_ML_Tensor_Emulation"});
+    auto [device, physicalDevice] = createDevice(instance);
     auto features = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTensorFeaturesARM,
                                                 vk::PhysicalDeviceVulkan12Features>();
     const auto &tensorFeature = features.template get<vk::PhysicalDeviceTensorFeaturesARM>();
@@ -632,8 +631,7 @@ TEST(MLEmulationLayerForVulkan, TensorUpdateAfterBindEnablesUniformBufferFeature
 TEST(MLEmulationLayerForVulkan, CreateTensor) {
     vk::raii::Context ctx{};
     auto instance = createInstance(ctx, {"VK_LAYER_ML_Tensor_Emulation"});
-    auto [device, physicalDevice] =
-        createDevice(instance, {"VK_LAYER_ML_Tensor_Emulation"}, {VK_ARM_TENSORS_EXTENSION_NAME});
+    auto [device, physicalDevice] = createDevice(instance, {VK_ARM_TENSORS_EXTENSION_NAME});
 
     vk::raii::TensorARM tensor = createTensor(device, {1, 32, 32, 3}, {});
     vk::raii::DeviceMemory memory = allocateTensorMemory(device, physicalDevice, tensor);
