@@ -574,9 +574,11 @@ using its import ID.
 On non-Darwin builds, `CONV2D` supports MXFP8 inputs, weights, or both.
 Each block of 32 input channels shares one E8M0 scale across its E4M3FN or
 E5M2 values. Supply a constant `[1]` tensor containing FP32 zero for each
-block-scaled operand. The output, accumulator and bias use FP32. Build with
-matching draft Vulkan® Headers, SPIR-V™ Headers and SPIR-V™ Tools, including
-the optimizer fix for block-scaled types.
+block-scaled operand. FP16 and BF16 outputs support accumulation in the
+output precision or FP32. FP32 outputs use FP32 accumulation. The bias
+type matches the output type. Build with matching draft Vulkan® Headers,
+SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
+block-scaled types.
 
 Supplying optional operands to `CAST`, `GATHER` or `SCATTER` is unsupported,
 including explicitly supplied defaults. These forms, unknown operation

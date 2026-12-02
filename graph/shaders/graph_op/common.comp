@@ -375,6 +375,45 @@ bfloat16_t f32_to_bf16_rne(float x)
     return bfloat16_t(u >> 16);
 }
 
+// The destination type selects how to round an FP32 intermediate.
+float round_to_precision(float value, float16_t) {
+    // Keep the binary16 rounding explicit when working in FP32 between operations.
+    uint bits = floatBitsToUint(value);
+    uint sign = bits & 0x80000000u;
+    uint magnitude = bits & 0x7fffffffu;
+    if (magnitude >= 0x7f800000u) {
+        return value;
+    }
+    if (magnitude >= 0x477ff000u) { // Binary16 overflow midpoint: 65520.
+        return uintBitsToFloat(sign | 0x7f800000u);
+    }
+    if (magnitude >= 0x38800000u) { // Normal binary16 values: round away 13 fraction bits.
+        uint rounded = (magnitude + 0xfffu + ((magnitude >> 13) & 1u)) & 0xffffe000u;
+        return uintBitsToFloat(sign | rounded);
+    }
+    if (magnitude <= 0x33000000u) { // At most half the smallest binary16 subnormal.
+        return uintBitsToFloat(sign);
+    }
+    uint shift = 126u - (magnitude >> 23);
+    uint significand = (magnitude & 0x7fffffu) | 0x800000u;
+    uint rounded = significand >> shift;
+    uint remainder = significand & ((1u << shift) - 1u);
+    uint halfway = 1u << (shift - 1u);
+    if (remainder > halfway || (remainder == halfway && (rounded & 1u) != 0u)) {
+        rounded++;
+    }
+    float subnormal = float(rounded) * (1.0 / 16777216.0);
+    return sign != 0u ? -subnormal : subnormal;
+}
+
+float round_to_precision(float value, bfloat16_t) {
+    return decode_to_f32(f32_to_bf16_rne(value));
+}
+
+float round_to_precision(float value, float) {
+    return value;
+}
+
 bfloat16_t encode_from_f32_rne(float x)
 {
     return f32_to_bf16_rne(x);

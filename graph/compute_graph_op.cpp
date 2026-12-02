@@ -51,7 +51,7 @@ std::string getMxfp8OperandShaderType(VkFormat format, bool scaled) {
     const bool unscaledFloat = format == VK_FORMAT_R16_SFLOAT ||
                                format == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM || format == VK_FORMAT_R32_SFLOAT;
     if (!fp8 && (scaled || !unscaledFloat)) {
-        throw std::invalid_argument("Unsupported MXFP8 operand format");
+        throw std::invalid_argument("Unsupported operand format for block-scaled CONV2D");
     }
     const auto *type = getTosaArithmeticTypeInfo(format, IntegerInterpretation::Signed);
     return (scaled ? "mx32_e8m0_" : "") + std::string(type->glslType);
@@ -67,6 +67,8 @@ ScalarType accScalarType(uint32_t accType) {
         return ScalarType::Float32;
     case 4:
         return ScalarType::Int64;
+    case 5:
+        return ScalarType::BFloat16;
     default:
         throw std::runtime_error("Unsupported acc type " + std::to_string(accType));
     }
@@ -953,19 +955,27 @@ SpirvBinary Conv2D::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCa
         return createSpirv(pipelineCache, input.getFormat(), outputFormat, weights.getFormat(), accType);
     }
 #ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-    throw std::invalid_argument("MXFP8 Not supported on MoltenVK");
+    throw std::invalid_argument("Block-scaled CONV2D is unsupported on MoltenVK");
 #endif
-    if (biases.getFormat() != VK_FORMAT_R32_SFLOAT || inputZeroPoint != 0 || weightZeroPoint != 0) {
-        throw std::invalid_argument("MXFP8 CONV2D requires FP32 bias and zero zero-points");
+    if (biases.getFormat() != outputFormat || inputZeroPoint != 0 || weightZeroPoint != 0) {
+        throw std::invalid_argument("Block-scaled CONV2D requires matching bias/output formats and zero zero-points");
     }
-    if (outputFormat != VK_FORMAT_R32_SFLOAT || accType != 3) {
-        throw std::invalid_argument("MXFP8 CONV2D requires FP32 output and accumulation");
+    const auto &inputShape = input.getDimensions();
+    const auto &weightShape = weights.getDimensions();
+    if (inputShape.size() != 4 || weightShape.size() != 4 || inputShape.back() % 32 != 0 ||
+        inputShape.back() != weightShape.back()) {
+        throw std::invalid_argument("Block-scaled CONV2D requires matching input channel counts divisible by 32");
     }
-    const auto *outType = getTosaArithmeticTypeInfo(outputFormat, IntegerInterpretation::Signed);
-    const auto *accTypeInfo = getArithmeticTypeInfo(accScalarType(accType));
+    const auto *outType = getFormatInfo(outputFormat);
+    const auto accumulator = accScalarType(accType);
+    const bool supportedOutput = outType->encoding == ScalarType::Float16 ||
+                                 outType->encoding == ScalarType::BFloat16 || outType->encoding == ScalarType::Float32;
+    if (!supportedOutput || (accumulator != ScalarType::Float32 && accumulator != outType->encoding)) {
+        throw std::invalid_argument("Unsupported output/accumulator combination for block-scaled CONV2D");
+    }
     return pipelineCache->lookup("conv2d_mxfp", {getMxfp8OperandShaderType(input.getFormat(), inputScaled),
                                                  getMxfp8OperandShaderType(weights.getFormat(), weightsScaled),
-                                                 outType->glslType, accTypeInfo->glslType});
+                                                 outType->glslType, getArithmeticTypeInfo(accumulator)->glslType});
 }
 
 void Conv2D::cmdDispatch(VkCommandBuffer commandBuffer) {
