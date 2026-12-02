@@ -89,6 +89,7 @@ set(MLEL_CPU_TEST_SOURCES
     graph/datatype_reference_tests.cpp
     graph/graph_ext_inst_context_tests.cpp
     graph/interval_memory_planner_tests.cpp
+    graph/scaled_session_memory_tests.cpp
     graph/pipeline_cache_tests.cpp
     tensor/descriptor_binding_tests.cpp
     tensor/temporary_shader_modules_tests.cpp

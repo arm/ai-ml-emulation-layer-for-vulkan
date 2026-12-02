@@ -4,6 +4,7 @@
  *
  */
 
+#include "memory_planner.hpp"
 #include "mlel/pipeline.hpp"
 #include "mlel/tensor.hpp"
 #include "mlel/utils.hpp"
@@ -121,6 +122,76 @@ void expectTensorPlaneViewMetadata(const std::shared_ptr<Device> &device, const 
     }
     dispatch->vkUnmapMemory(*blockDevice, descriptorMemory);
     view.destroy(hostDevice, nullptr);
+}
+
+TEST_F(MLEmulationLayerGraphForVulkan, GraphScaledTensorBindsBothPlanesInSessionMemory) {
+    const auto blockDevice = createTensors2Device(device);
+    const auto *dispatch = blockDevice.getDispatcher();
+    const auto &instance = &(*device->getPhysicalDevice()->getInstance());
+    const auto loader = std::make_shared<vk::detail::DispatchLoaderDynamic>(
+        *instance, instance.getDispatcher()->vkGetInstanceProcAddr, *blockDevice, dispatch->vkGetDeviceProcAddr);
+    const auto physical = *(&(*device->getPhysicalDevice()));
+    const int64_t dimensions[] = {64, 2};
+    const VkTensorPlaneARM types[] = {VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
+    VkTensorDescriptionARM planes[] = {{VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM, nullptr, VK_TENSOR_TILING_LINEAR_ARM,
+                                        VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 1, &dimensions[0], nullptr,
+                                        VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM},
+                                       {VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM, nullptr, VK_TENSOR_TILING_LINEAR_ARM,
+                                        VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, 1, &dimensions[1],
+                                        nullptr,
+                                        VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM}};
+    const VkBlockScaledTensorDescriptionARM scaled{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
+                                                   nullptr,
+                                                   VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM,
+                                                   2,
+                                                   types,
+                                                   planes};
+    const auto descriptor = std::make_shared<compute::TensorDescriptor>(loader, physical, *blockDevice, planes[0]);
+    descriptor->setBlockScaling({planes[1].format, {32}});
+    const auto requirements = descriptor->getMemoryRequirements();
+    const auto memoryTypes = device->getPhysicalDevice()->getMemoryTypeIndices(
+        vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
+        requirements.memoryTypeBits);
+    ASSERT_FALSE(memoryTypes.empty());
+    const auto base = requirements.alignment;
+    const vk::MemoryAllocateFlagsInfo flags(vk::MemoryAllocateFlagBits::eDeviceAddress);
+    const vk::raii::DeviceMemory memory(blockDevice,
+                                        vk::MemoryAllocateInfo{base + requirements.size, memoryTypes.front(), &flags});
+    const auto tensor = compute::TensorDescriptor::makeTensor(descriptor);
+    EXPECT_EQ(tensor->bindTensorMemory(*memory, base), requirements.size);
+    // Inspect the actual tensor-layer backing buffers, not a mocked binding result.
+    const auto *backing = reinterpret_cast<const layer::TensorARM *>(tensor->getVkTensorARM());
+    for (uint32_t i = 0; i < 2; ++i) {
+        const auto &plane = backing->getPlanes().at(i);
+        const VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, plane.buffer};
+        EXPECT_NE(dispatch->vkGetBufferDeviceAddress(*blockDevice, &address), 0u);
+    }
+    // Optimal and linear tensors use the same buffer-backed storage requirements.
+    // A later logical tensor may reuse both planes, retaining its own view metadata.
+    planes[0].tiling = VK_TENSOR_TILING_OPTIMAL_ARM;
+    planes[1].tiling = VK_TENSOR_TILING_OPTIMAL_ARM;
+    const auto reusedDescriptor =
+        std::make_shared<compute::TensorDescriptor>(loader, physical, *blockDevice, planes[0]);
+    reusedDescriptor->setBlockScaling({planes[1].format, {32}});
+    const auto reusedRequirements = reusedDescriptor->getMemoryRequirements();
+    EXPECT_EQ(reusedRequirements.size, requirements.size);
+    EXPECT_EQ(reusedRequirements.alignment, requirements.alignment);
+    EXPECT_EQ(reusedRequirements.memoryTypeBits, requirements.memoryTypeBits);
+    const auto reused = compute::TensorDescriptor::makeTensor(reusedDescriptor, scaled);
+    EXPECT_EQ(reused->bindTensorMemory(*memory, base), requirements.size);
+    for (uint32_t i = 0; i < 2; ++i) {
+        const auto *later = reinterpret_cast<const layer::TensorARM *>(reused->getVkTensorARM());
+        const VkBufferDeviceAddressInfo firstAddress{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr,
+                                                     backing->getPlanes().at(i).buffer};
+        const VkBufferDeviceAddressInfo laterAddress{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr,
+                                                     later->getPlanes().at(i).buffer};
+        EXPECT_EQ(dispatch->vkGetBufferDeviceAddress(*blockDevice, &firstAddress),
+                  dispatch->vkGetBufferDeviceAddress(*blockDevice, &laterAddress));
+    }
+    ASSERT_NO_FATAL_FAILURE(
+        expectTensorPlaneViewMetadata(device, blockDevice, reused->getVkTensorARM(), planes[0].format));
+    ASSERT_NO_FATAL_FAILURE(
+        expectTensorPlaneViewMetadata(device, blockDevice, tensor->getVkTensorARM(), planes[0].format));
 }
 
 TEST_F(MLEmulationLayerGraphForVulkan, Tensors2DeviceQueriesMatchCreatedPlanes) {

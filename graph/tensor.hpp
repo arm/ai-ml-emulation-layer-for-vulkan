@@ -92,14 +92,28 @@ class TensorDescriptor {
     ComputePipelineBase *getPipeline() const;
     void setPipeline(ComputePipelineBase *pipeline);
 
+    // Requirements for one allocation covering the whole tensor: one plane for ordinary tensors,
+    // or both values and scales for block-scaled tensors. Includes padding between planes,
+    // the maximum plane alignment, and the intersection of supported memory types.
     VkMemoryRequirements getMemoryRequirements();
+    // Planned offset for an individual plane within the allocation.
+    VkDeviceSize getPlaneMemoryOffset(uint32_t planeIndex);
     VkDeviceSize getMemoryRequirementsSize();
     VkTensorDescriptionARM getTensorDescription() const;
 
   private:
+    // Cache aggregate requirements and plane offsets so binding uses the layout calculated during planning.
+    struct MemoryLayout {
+        VkMemoryRequirements requirements{0, 1, ~uint32_t{0}};
+        std::vector<VkDeviceSize> planeOffsets;
+    };
+
+    std::vector<VkMemoryRequirements> queryPlaneMemoryRequirements() const;
+    VkTensorARM createTensorARM() const;
     std::vector<int64_t> createStrides(const VkTensorDescriptionARM &tensorDescription) const;
     VkTensorARM createTensorARM(const VkTensorDescriptionARM &tensorDescription) const;
 #ifdef VK_ARM_tensors2
+    VkTensorDescriptionARM getScaleTensorDescription(std::vector<int64_t> &scaleDimensions) const;
     VkTensorARM createTensorARM(const VkBlockScaledTensorDescriptionARM &description) const;
 #endif
     VkTensorViewARM createTensorViewARM(VkTensorARM tensor, VkFormat _format) const;
@@ -115,7 +129,7 @@ class TensorDescriptor {
     std::vector<int64_t> dimensions;
     std::vector<int64_t> strides;
 
-    std::optional<VkMemoryRequirements> vkMemoryRequirements;
+    std::optional<MemoryLayout> memoryLayout;
 
     uint64_t referenceCounter{};
     ComputePipelineBase *pipeline{nullptr};

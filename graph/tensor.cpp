@@ -14,7 +14,9 @@
 #include "mlel/utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 using namespace mlsdk::el::log;
@@ -48,19 +50,32 @@ VkTensorARM Tensor::getVkTensorARM() const { return tensorARM; }
 VkTensorViewARM Tensor::getVkTensorViewARM() const { return tensorViewARM; }
 
 VkDeviceSize Tensor::bindTensorMemory(VkDeviceMemory deviceMemory, VkDeviceSize offset) const {
-    const VkBindTensorMemoryInfoARM bindInfo = {
-        VK_STRUCTURE_TYPE_BIND_TENSOR_MEMORY_INFO_ARM, // type
-        nullptr,                                       // next
-        tensorARM,                                     // tensor
-        deviceMemory,                                  // device memory
-        offset,                                        // memory offset
-    };
+    const auto requirements = tensorDescriptor->getMemoryRequirements();
+    std::array<VkBindTensorMemoryInfoARM, 2> bindings{};
+    bindings[0] = {VK_STRUCTURE_TYPE_BIND_TENSOR_MEMORY_INFO_ARM, nullptr, tensorARM, deviceMemory, offset};
+    uint32_t bindingCount = 1;
 
-    if (loader->vkBindTensorMemoryARM(device, 1, &bindInfo) != VK_SUCCESS) {
+#ifdef VK_ARM_tensors2
+    const VkTensorPlaneInfoARM valuesPlane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, 0};
+    const VkTensorPlaneInfoARM scalesPlane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, 1};
+    if (tensorDescriptor->getBlockScaling()) {
+        const auto valueOffset = tensorDescriptor->getPlaneMemoryOffset(0);
+        const auto scaleOffset = tensorDescriptor->getPlaneMemoryOffset(1);
+        if (offset > std::numeric_limits<VkDeviceSize>::max() - scaleOffset) {
+            throw std::invalid_argument("Block-scaled tensor memory offset overflows");
+        }
+        bindings[0].pNext = &valuesPlane;
+        bindings[0].memoryOffset = offset + valueOffset;
+        bindings[1] = {VK_STRUCTURE_TYPE_BIND_TENSOR_MEMORY_INFO_ARM, &scalesPlane, tensorARM, deviceMemory,
+                       offset + scaleOffset};
+        bindingCount = 2;
+    }
+#endif
+
+    if (loader->vkBindTensorMemoryARM(device, bindingCount, bindings.data()) != VK_SUCCESS) {
         throw std::runtime_error("Failed to bind tensor to memory");
     }
-
-    return tensorDescriptor->getMemoryRequirementsSize();
+    return requirements.size;
 }
 
 /*******************************************************************************
@@ -81,8 +96,7 @@ TensorDescriptor::TensorDescriptor(const std::shared_ptr<VULKAN_HPP_NAMESPACE::d
       strides{createStrides(_tensorDescription)} {}
 
 std::shared_ptr<Tensor> TensorDescriptor::makeTensor(const std::shared_ptr<TensorDescriptor> &_this) {
-    const auto description = _this->getTensorDescription();
-    auto *tensorARM = _this->createTensorARM(description);
+    auto *tensorARM = _this->createTensorARM();
     auto *tensorViewARM = _this->createTensorViewARM(tensorARM, _this->format);
     auto tensor = std::make_shared<Tensor>(_this->loader, _this->device, _this, tensorARM, tensorViewARM);
 
@@ -114,6 +128,7 @@ void TensorDescriptor::setBlockScaling(TensorDescriptor::BlockScaling scaling) {
         throw std::invalid_argument("Invalid graph tensor block scaling metadata");
     }
     blockScaling = std::move(scaling);
+    memoryLayout.reset();
 }
 
 const std::vector<int64_t> &TensorDescriptor::getDimensions() const { return dimensions; }
@@ -133,12 +148,61 @@ ComputePipelineBase *TensorDescriptor::getPipeline() const { return pipeline; }
 void TensorDescriptor::setPipeline(ComputePipelineBase *_pipeline) { pipeline = _pipeline; }
 
 VkMemoryRequirements TensorDescriptor::getMemoryRequirements() {
-    if (vkMemoryRequirements) {
-        return vkMemoryRequirements.value();
+    if (!memoryLayout) {
+        MemoryLayout layout;
+        for (const auto &requirements : queryPlaneMemoryRequirements()) {
+            if (!requirements.size || !requirements.alignment || !requirements.memoryTypeBits) {
+                throw std::runtime_error("Invalid tensor plane memory requirements");
+            }
+            const auto remainder = layout.requirements.size % requirements.alignment;
+            const auto padding = remainder == 0 ? 0 : requirements.alignment - remainder;
+            const auto available = std::numeric_limits<VkDeviceSize>::max() - layout.requirements.size;
+            if (padding > available || requirements.size > available - padding) {
+                throw std::runtime_error("Tensor plane memory size overflows");
+            }
+            layout.planeOffsets.push_back(layout.requirements.size + padding);
+            layout.requirements.size += padding + requirements.size;
+            layout.requirements.alignment = std::max(layout.requirements.alignment, requirements.alignment);
+            layout.requirements.memoryTypeBits &= requirements.memoryTypeBits;
+        }
+        if (!layout.requirements.memoryTypeBits) {
+            throw std::runtime_error("Tensor planes have no common session memory type");
+        }
+        // Cache the layout only after every plane succeeds.
+        memoryLayout = std::move(layout);
     }
+    return memoryLayout->requirements;
+}
 
+std::vector<VkMemoryRequirements> TensorDescriptor::queryPlaneMemoryRequirements() const {
     const auto tensorDescription = getTensorDescription();
-
+#ifdef VK_ARM_tensors2
+    if (blockScaling.has_value()) {
+        std::vector<int64_t> scaleDimensions;
+        const std::array descriptions{tensorDescription, getScaleTensorDescription(scaleDimensions)};
+        const std::array types{VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
+        const VkBlockScaledTensorDescriptionARM scaled{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
+                                                       nullptr,
+                                                       VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM,
+                                                       2,
+                                                       types.data(),
+                                                       descriptions.data()};
+        const VkTensorCreateInfoARM createInfo{
+            VK_STRUCTURE_TYPE_TENSOR_CREATE_INFO_ARM, &scaled, 0, nullptr, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
+        std::vector<VkMemoryRequirements> requirements;
+        for (uint32_t i = 0; i < 2; ++i) {
+            // Approved draft assumption: device queries accept the same plane selector as tensor queries.
+            const VkTensorPlaneInfoARM plane{VK_STRUCTURE_TYPE_TENSOR_PLANE_INFO_ARM, nullptr, i};
+            const VkDeviceTensorMemoryRequirementsARM query{VK_STRUCTURE_TYPE_DEVICE_TENSOR_MEMORY_REQUIREMENTS_ARM,
+                                                            &plane, &createInfo};
+            VkMemoryRequirements2 result{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, nullptr, {}};
+            loader->vkGetDeviceTensorMemoryRequirementsARM(device, &query, &result);
+            requirements.push_back(result.memoryRequirements);
+        }
+        return requirements;
+    }
+#endif
+    // Ordinary tensors retain the device query without creating a temporary tensor.
     const VkTensorCreateInfoARM tensorCreateInfo = {
         VK_STRUCTURE_TYPE_TENSOR_CREATE_INFO_ARM, // type
         nullptr,                                  // next
@@ -159,26 +223,59 @@ VkMemoryRequirements TensorDescriptor::getMemoryRequirements() {
     memoryRequirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
     loader->vkGetDeviceTensorMemoryRequirementsARM(device, &requirementsInfo, &memoryRequirements);
 
-    // Cache result
-    vkMemoryRequirements = memoryRequirements.memoryRequirements;
-
-    return memoryRequirements.memoryRequirements;
+    return {memoryRequirements.memoryRequirements};
 }
 
 VkDeviceSize TensorDescriptor::getMemoryRequirementsSize() { return getMemoryRequirements().size; }
 
+VkDeviceSize TensorDescriptor::getPlaneMemoryOffset(uint32_t planeIndex) {
+    getMemoryRequirements();
+    return memoryLayout->planeOffsets.at(planeIndex);
+}
+
 VkTensorDescriptionARM TensorDescriptor::getTensorDescription() const {
+    const VkTensorUsageFlagsARM usage =
+        blockScaling ? VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM
+                     : VK_TENSOR_USAGE_SHADER_BIT_ARM;
     return VkTensorDescriptionARM{
-        VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM, // type
-        nullptr,                                  // next
-        VK_TENSOR_TILING_LINEAR_ARM,              // tiling
-        format,                                   // format
-        static_cast<uint32_t>(dimensions.size()), // dimensions count
-        dimensions.data(),                        // dimensions
-        strides.data(),                           // strides
-        VK_TENSOR_USAGE_SHADER_BIT_ARM,           // usage flags
+        VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM,   // type
+        nullptr,                                    // next
+        VK_TENSOR_TILING_LINEAR_ARM,                // tiling
+        format,                                     // format
+        static_cast<uint32_t>(dimensions.size()),   // dimensions count
+        dimensions.data(),                          // dimensions
+        strides.empty() ? nullptr : strides.data(), // strides
+        usage,                                      // usage flags
     };
 }
+
+#ifdef VK_ARM_tensors2
+VkTensorDescriptionARM TensorDescriptor::getScaleTensorDescription(std::vector<int64_t> &scaleDimensions) const {
+    // Metadata can represent other block shapes; session storage currently supports FP8 OCP blocks of 32.
+    if (!isBlockScaled(*this) || dimensions.empty() ||
+        std::any_of(dimensions.begin(), dimensions.end(), [](int64_t size) { return size <= 0; }) ||
+        dimensions.back() % 32 != 0 ||
+        (format != VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM &&
+         format != VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM)) {
+        throw std::invalid_argument("Unsupported block-scaled session tensor layout");
+    }
+    // Session intermediates use implicit scale strides in both queryPlaneMemoryRequirements()
+    // and createTensorARM(). External resource descriptions may have explicit scale strides,
+    // but makeDescriptorSetBinding() keeps those tensors outside the session memory planner.
+    scaleDimensions = dimensions;
+    scaleDimensions.back() /= 32;
+    return VkTensorDescriptionARM{
+        VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM,                                    // type
+        nullptr,                                                                     // next
+        VK_TENSOR_TILING_LINEAR_ARM,                                                 // tiling
+        blockScaling->scaleFormat,                                                   // format
+        static_cast<uint32_t>(scaleDimensions.size()),                               // dimensions count
+        scaleDimensions.data(),                                                      // dimensions
+        nullptr,                                                                     // strides
+        VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM, // usage flags
+    };
+}
+#endif
 
 std::vector<int64_t> TensorDescriptor::createStrides(const VkTensorDescriptionARM &tensorDescription) const {
     if (tensorDescription.pStrides != nullptr) {
@@ -212,6 +309,28 @@ uint32_t TensorDescriptor::getComputeFamilyIndex() const {
     }
 
     throw std::runtime_error("Failed to find queue family index");
+}
+
+VkTensorARM TensorDescriptor::createTensorARM() const {
+    const auto values = getTensorDescription();
+    if (!blockScaling) {
+        return createTensorARM(values);
+    }
+#ifdef VK_ARM_tensors2
+    std::vector<int64_t> scaleDimensions;
+    const auto scales = getScaleTensorDescription(scaleDimensions);
+    const std::array types{VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
+    const std::array descriptions{values, scales};
+    const VkBlockScaledTensorDescriptionARM description{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
+                                                        nullptr,
+                                                        VK_TENSOR_BLOCK_SCALING_SCHEME_PLANAR_OCP_MICROSCALING_ARM,
+                                                        2,
+                                                        types.data(),
+                                                        descriptions.data()};
+    return createTensorARM(description);
+#else
+    throw std::runtime_error("Block-scaled session storage requires tensors2 headers");
+#endif
 }
 
 VkTensorARM TensorDescriptor::createTensorARM(const VkTensorDescriptionARM &description) const {
