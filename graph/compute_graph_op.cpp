@@ -2178,7 +2178,8 @@ void GraphPipeline::makeBlockScaledConstTensor(const VkDataGraphPipelineConstant
     }
     const auto tensorDescriptor =
         std::make_shared<TensorDescriptor>(loader, physicalDevice, device, description.pPlaneDescriptions[0]);
-    tensorDescriptor->setBlockScaling({description.pPlaneDescriptions[1].format, {ocpMicroscalingBlockSize}});
+    tensorDescriptor->setBlockScaling({description.pPlaneDescriptions[1].format, {ocpMicroscalingBlockSize}},
+                                      &description.pPlaneDescriptions[1]);
     auto tensor = TensorDescriptor::makeTensor(tensorDescriptor, description);
     constantsDeviceMemory.reserve(constantsDeviceMemory.size() + description.planeCount);
     const auto *data = static_cast<const uint8_t *>(constant.pConstantData);
@@ -2343,7 +2344,8 @@ void GraphPipeline::makeDescriptorSetBinding(const VkDataGraphPipelineResourceIn
         checkBlockScaledPlaneDescriptions(*scaled);
         tensorDescriptor =
             std::make_shared<TensorDescriptor>(loader, physicalDevice, device, scaled->pPlaneDescriptions[0]);
-        tensorDescriptor->setBlockScaling({scaled->pPlaneDescriptions[1].format, {ocpMicroscalingBlockSize}});
+        tensorDescriptor->setBlockScaling({scaled->pPlaneDescriptions[1].format, {ocpMicroscalingBlockSize}},
+                                          &scaled->pPlaneDescriptions[1]);
         tensor = TensorDescriptor::makeTensor(tensorDescriptor, *scaled);
     } else
 #endif

@@ -48,7 +48,8 @@ class ScaledSessionMemory : public testing::TestWithParam<int> {
         EXPECT_EQ(scaled->pPlaneDescriptions[0].pDimensions[0], 64);
         EXPECT_EQ(scaled->pPlaneDescriptions[1].pDimensions[0], 2);
         EXPECT_EQ(scaled->pPlaneDescriptions[0].pStrides[0], 1);
-        EXPECT_EQ(scaled->pPlaneDescriptions[1].pStrides, nullptr);
+        ASSERT_NE(scaled->pPlaneDescriptions[1].pStrides, nullptr);
+        EXPECT_EQ(scaled->pPlaneDescriptions[1].pStrides[0], 1);
         for (uint32_t i = 0; i < scaled->planeCount; ++i) {
             EXPECT_EQ(scaled->pPlaneDescriptions[i].usage,
                       VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM);

@@ -23,6 +23,24 @@ using namespace mlsdk::el::log;
 
 namespace mlsdk::el::compute {
 
+#ifdef VK_ARM_tensors2
+namespace {
+
+constexpr uint32_t ocpMicroscalingBlockSize = 32;
+
+bool isSupportedBlockScaling(const TensorDescriptor::BlockScaling &scaling) {
+    return scaling.scaleFormat == VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM &&
+           scaling.blockShape.size() == 1 && scaling.blockShape.front() == ocpMicroscalingBlockSize;
+}
+
+bool isFp8Format(VkFormat format) {
+    return format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
+           format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
+}
+
+} // namespace
+#endif
+
 /*******************************************************************************
  * Tensor
  *******************************************************************************/
@@ -122,14 +140,41 @@ VkFormat TensorDescriptor::getFormat() const { return format; }
 
 const std::optional<TensorDescriptor::BlockScaling> &TensorDescriptor::getBlockScaling() const { return blockScaling; }
 
-void TensorDescriptor::setBlockScaling(TensorDescriptor::BlockScaling scaling) {
+#ifdef VK_ARM_tensors2
+void TensorDescriptor::setBlockScaling(TensorDescriptor::BlockScaling scaling,
+                                       const VkTensorDescriptionARM *scalePlane) {
     if (scaling.scaleFormat == VK_FORMAT_UNDEFINED || scaling.blockShape.empty() ||
         std::any_of(scaling.blockShape.begin(), scaling.blockShape.end(), [](uint32_t size) { return size == 0; })) {
         throw std::invalid_argument("Invalid graph tensor block scaling metadata");
     }
+    const bool supportedScaling = isSupportedBlockScaling(scaling);
+    if (scalePlane || (supportedScaling && isFp8Format(format))) {
+        if (!supportedScaling || dimensions.empty()) {
+            throw std::invalid_argument("FP8 block-scaled graph tensors require [32] blocks and rank 1 to 6");
+        }
+        auto newScaleDimensions = dimensions;
+        newScaleDimensions.back() /= ocpMicroscalingBlockSize;
+        const auto values = getTensorDescription();
+        auto inferredScales = values;
+        inferredScales.format = scaling.scaleFormat;
+        inferredScales.pDimensions = newScaleDimensions.data();
+        inferredScales.pStrides = nullptr;
+        std::vector<int64_t> valueStrides;
+        std::vector<int64_t> resolvedScaleStrides;
+        utils::deriveBlockScaledStrides(values, scalePlane ? *scalePlane : inferredScales, valueStrides,
+                                        resolvedScaleStrides);
+
+        scaleDimensions = std::move(newScaleDimensions);
+        scaleStrides = std::move(resolvedScaleStrides);
+        strides = std::move(valueStrides);
+    } else {
+        scaleDimensions.clear();
+        scaleStrides.clear();
+    }
     blockScaling = std::move(scaling);
     memoryLayout.reset();
 }
+#endif
 
 const std::vector<int64_t> &TensorDescriptor::getDimensions() const { return dimensions; }
 
@@ -178,8 +223,7 @@ std::vector<VkMemoryRequirements> TensorDescriptor::queryPlaneMemoryRequirements
     const auto tensorDescription = getTensorDescription();
 #ifdef VK_ARM_tensors2
     if (blockScaling.has_value()) {
-        std::vector<int64_t> scaleDimensions;
-        const std::array descriptions{tensorDescription, getScaleTensorDescription(scaleDimensions)};
+        const std::array descriptions{tensorDescription, getScaleTensorDescription()};
         const std::array types{VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
         const VkBlockScaledTensorDescriptionARM scaled{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
                                                        nullptr,
@@ -250,20 +294,11 @@ VkTensorDescriptionARM TensorDescriptor::getTensorDescription() const {
 }
 
 #ifdef VK_ARM_tensors2
-VkTensorDescriptionARM TensorDescriptor::getScaleTensorDescription(std::vector<int64_t> &scaleDimensions) const {
+VkTensorDescriptionARM TensorDescriptor::getScaleTensorDescription() const {
     // Metadata can represent other block shapes; session storage currently supports FP8 OCP blocks of 32.
-    if (!isBlockScaled(*this) || dimensions.empty() ||
-        std::any_of(dimensions.begin(), dimensions.end(), [](int64_t size) { return size <= 0; }) ||
-        dimensions.back() % 32 != 0 ||
-        (format != VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM &&
-         format != VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM)) {
+    if (!isBlockScaled(*this) || !isFp8Format(format)) {
         throw std::invalid_argument("Unsupported block-scaled session tensor layout");
     }
-    // Session intermediates use implicit scale strides in both queryPlaneMemoryRequirements()
-    // and createTensorARM(). External resource descriptions may have explicit scale strides,
-    // but makeDescriptorSetBinding() keeps those tensors outside the session memory planner.
-    scaleDimensions = dimensions;
-    scaleDimensions.back() /= 32;
     return VkTensorDescriptionARM{
         VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM,                                    // type
         nullptr,                                                                     // next
@@ -271,7 +306,7 @@ VkTensorDescriptionARM TensorDescriptor::getScaleTensorDescription(std::vector<i
         blockScaling->scaleFormat,                                                   // format
         static_cast<uint32_t>(scaleDimensions.size()),                               // dimensions count
         scaleDimensions.data(),                                                      // dimensions
-        nullptr,                                                                     // strides
+        scaleStrides.data(),                                                         // strides
         VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM, // usage flags
     };
 }
@@ -317,8 +352,7 @@ VkTensorARM TensorDescriptor::createTensorARM() const {
         return createTensorARM(values);
     }
 #ifdef VK_ARM_tensors2
-    std::vector<int64_t> scaleDimensions;
-    const auto scales = getScaleTensorDescription(scaleDimensions);
+    const auto scales = getScaleTensorDescription();
     const std::array types{VK_TENSOR_PLANE_VALUES_ARM, VK_TENSOR_PLANE_SCALES_ARM};
     const std::array descriptions{values, scales};
     const VkBlockScaledTensorDescriptionARM description{VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM,
@@ -394,8 +428,7 @@ bool isBlockScaled(const TensorDescriptor &tensor) {
         return false;
     }
 #ifdef VK_ARM_tensors2
-    if (scaling->scaleFormat != VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM ||
-        scaling->blockShape != std::vector<uint32_t>{32}) {
+    if (!isSupportedBlockScaling(*scaling)) {
         throw std::invalid_argument("Block scaling requires E8M0 scales and [32] blocks");
     }
     return true;

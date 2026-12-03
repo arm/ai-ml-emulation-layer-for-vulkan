@@ -373,6 +373,22 @@ std::shared_ptr<TensorDescriptor> GraphExtInstContext::getTensor(const Operand &
     return getTensor(*instruction, arrayIndex);
 }
 
+#ifdef VK_ARM_tensors2
+std::vector<uint32_t> GraphExtInstContext::getBlockShape(const analysis::TensorScaledBlockARM &scaled) const {
+    const auto id = scaled.block_shape_id();
+    const auto *constant = findConstant(id);
+    const auto *array = constant ? constant->type()->AsArray() : nullptr;
+    if (!array || !array->element_type()->AsInteger()) {
+        throw std::invalid_argument("Block shape must be an integer array constant");
+    }
+    auto shape = getIntegerConstVector<uint32_t>(id, "block shape");
+    if (shape.size() != getIntegerConstScalar<uint32_t>(findConstant(array->LengthId()), "block shape length")) {
+        throw std::invalid_argument("Block shape does not match its array length");
+    }
+    return shape;
+}
+#endif
+
 std::shared_ptr<TensorDescriptor> GraphExtInstContext::makeTensor(const analysis::TensorARM *tensor) const {
     if (tensor == nullptr || tensor->element_type() == nullptr) {
         throw std::runtime_error("Missing SPIR-V graph tensor element type");
@@ -387,7 +403,7 @@ std::shared_ptr<TensorDescriptor> GraphExtInstContext::makeTensor(const analysis
         }
         auto description =
             graphPipeline.makeTensor(getBlockScaledValueFormat(scaled->value_type()), std::move(dimensions));
-        description->setBlockScaling({scaleFormat, getConstVector<uint32_t>(scaled->block_shape_id())});
+        description->setBlockScaling({scaleFormat, getBlockShape(*scaled)});
         return description;
     }
 #endif
@@ -412,8 +428,7 @@ void GraphExtInstContext::checkTensorDescription(const TensorDescriptor &descrip
         const auto &blockScaling = description.getBlockScaling();
         if (!blockScaling || description.getFormat() != getBlockScaledValueFormat(scaled->value_type()) ||
             blockScaling->scaleFormat != getVkFormat(scaled->scale_type()) ||
-            blockScaling->blockShape != getConstVector<uint32_t>(scaled->block_shape_id()) ||
-            description.getDimensions() != shape) {
+            blockScaling->blockShape != getBlockShape(*scaled) || description.getDimensions() != shape) {
             throw std::invalid_argument("Block-scaled graph resource does not match its SPIR-V tensor type");
         }
         return;

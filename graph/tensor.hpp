@@ -81,7 +81,9 @@ class TensorDescriptor {
 #endif
     VkFormat getFormat() const;
     const std::optional<BlockScaling> &getBlockScaling() const;
-    void setBlockScaling(BlockScaling scaling);
+#ifdef VK_ARM_tensors2
+    void setBlockScaling(BlockScaling scaling, const VkTensorDescriptionARM *scalePlane = nullptr);
+#endif
     const std::vector<int64_t> &getDimensions() const;
     uint32_t getRank() const;
     size_t getShapeSize() const;
@@ -113,7 +115,7 @@ class TensorDescriptor {
     std::vector<int64_t> createStrides(const VkTensorDescriptionARM &tensorDescription) const;
     VkTensorARM createTensorARM(const VkTensorDescriptionARM &tensorDescription) const;
 #ifdef VK_ARM_tensors2
-    VkTensorDescriptionARM getScaleTensorDescription(std::vector<int64_t> &scaleDimensions) const;
+    VkTensorDescriptionARM getScaleTensorDescription() const;
     VkTensorARM createTensorARM(const VkBlockScaledTensorDescriptionARM &description) const;
 #endif
     VkTensorViewARM createTensorViewARM(VkTensorARM tensor, VkFormat _format) const;
@@ -129,6 +131,10 @@ class TensorDescriptor {
     std::vector<int64_t> dimensions;
     std::vector<int64_t> strides;
 
+#ifdef VK_ARM_tensors2
+    std::vector<int64_t> scaleDimensions;
+    std::vector<int64_t> scaleStrides;
+#endif
     std::optional<MemoryLayout> memoryLayout;
 
     uint64_t referenceCounter{};

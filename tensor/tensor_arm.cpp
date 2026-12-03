@@ -8,6 +8,7 @@
 #include "mlel/utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -16,93 +17,19 @@ using namespace mlsdk::el::utils;
 
 namespace mlsdk::el::layer {
 
-namespace {
-#ifdef VK_ARM_tensors2
-void validateBlockScaledDescription(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales) {
-    switch (values.format) {
-    case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM:
-    case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM:
-    case VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM:
-    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM:
-    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM:
-    case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM:
-        break;
-    default:
-        throw std::invalid_argument("Unsupported block-scaled value format.");
-    }
-    if (scales.format != VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM ||
-        values.dimensionCount != scales.dimensionCount || !values.pDimensions || !scales.pDimensions) {
-        throw std::invalid_argument("Incompatible block-scaled tensor planes.");
-    }
-    if ((values.usage | scales.usage) & VK_TENSOR_USAGE_IMAGE_ALIASING_BIT_ARM) {
-        throw std::runtime_error("Block-scaled tensor image aliasing is not supported.");
-    }
-    for (uint32_t i = 0; i < values.dimensionCount; ++i) {
-        const int64_t blockExtent = i + 1 == values.dimensionCount ? 32 : 1;
-        if (values.pDimensions[i] <= 0 || values.pDimensions[i] % blockExtent != 0 ||
-            values.pDimensions[i] / blockExtent != scales.pDimensions[i]) {
-            throw std::invalid_argument("Incompatible block-scaled tensor plane dimensions.");
-        }
-    }
-}
-
-void validateBlockScaledStrides(const TensorLayout &valueLayout, const TensorLayout &scaleLayout, int64_t strideRatio) {
-    const auto last = valueLayout.dimensions.size() - 1;
-    const auto valueBlockExtent = getFormatStorageBlock(valueLayout.format).elementCount;
-    for (size_t i = 0; i < last; ++i) {
-        if (valueLayout.strides[i] % strideRatio != 0 ||
-            valueLayout.strides[i] / strideRatio != scaleLayout.strides[i]) {
-            throw std::invalid_argument("Incompatible block-scaled tensor plane strides.");
-        }
-    }
-    for (const auto *layout : {&valueLayout, &scaleLayout}) {
-        const auto elementSize = static_cast<int64_t>(layout->elementSize);
-        if (layout->strides.back() != elementSize ||
-            std::any_of(layout->strides.begin(), layout->strides.end(),
-                        [elementSize](int64_t stride) { return stride <= 0 || stride % elementSize != 0; })) {
-            throw std::invalid_argument("Unsupported block-scaled tensor strides.");
-        }
-        for (size_t i = 1; i <= last; ++i) {
-            const auto dimension = layout->dimensions[i] / (layout == &valueLayout && i == last ? valueBlockExtent : 1);
-            if (layout->strides[i - 1] / dimension < layout->strides[i]) {
-                throw std::invalid_argument("Overlapping block-scaled tensor strides are not supported.");
-            }
-        }
-    }
-}
-void updateBlockScaledLayouts(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales,
-                              VkTensorCreateFlagsARM flags, std::vector<TensorPlane> &planes) {
-    auto &valueLayout = planes[0].layout;
-    auto &scaleLayout = planes[1].layout;
-    // OCP microscaling couples each outer value stride to the scale stride by the bytes in 32 values.
-    const auto strideRatio =
-        static_cast<int64_t>(32 * valueLayout.elementSize / getFormatStorageBlock(values.format).elementCount);
-    deriveBlockScaledStrides(values, scales, valueLayout.strides, scaleLayout.strides);
-    validateBlockScaledStrides(valueLayout, scaleLayout, strideRatio);
-    for (auto &plane : planes) {
-        auto derived = plane.planeIndex == 0 ? values : scales;
-        derived.pStrides = plane.layout.strides.data();
-        plane.layout = TensorLayout(derived, flags);
-    }
-}
-
-#endif
-
-} // namespace
-
 TensorStorage::TensorStorage(const VkTensorCreateInfoARM &createInfo) {
 #ifdef VK_ARM_tensors2
     if (const auto *description = findType<VkBlockScaledTensorDescriptionARM>(
             createInfo.pNext, VK_STRUCTURE_TYPE_BLOCK_SCALED_TENSOR_DESCRIPTION_ARM)) {
         const auto &values = description->pPlaneDescriptions[0];
         const auto &scales = description->pPlaneDescriptions[1];
-        validateBlockScaledDescription(values, scales);
-        planes.reserve(description->planeCount);
-        for (uint32_t i = 0; i < description->planeCount; ++i) {
-            const auto &plane = description->pPlaneDescriptions[i];
+        std::array<std::vector<int64_t>, 2> strides;
+        deriveBlockScaledStrides(values, scales, strides[0], strides[1]);
+        for (uint32_t i = 0; i < 2; ++i) {
+            auto plane = description->pPlaneDescriptions[i];
+            plane.pStrides = strides[i].data();
             planes.push_back({TensorLayout(plane, createInfo.flags), VK_NULL_HANDLE, i});
         }
-        updateBlockScaledLayouts(values, scales, createInfo.flags, planes);
         return;
     }
 #endif

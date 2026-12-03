@@ -121,12 +121,38 @@ float read_mxfp8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag
                         read_plane_byte(descriptor.scales, scaleIndex, rank), typeTag);
 }
 
-void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint index[6], uint rank) {
-    write_plane_byte(dst.values, index, rank, read_plane_byte(src.values, index, rank));
-    // Only first value in a values block writes a scale
-    if (index[rank - 1u] % 32u == 0u) {
-        uint scaleIndex[6] = index;
-        scaleIndex[rank - 1u] /= 32u;
-        write_plane_byte(dst.scales, scaleIndex, rank, read_plane_byte(src.scales, scaleIndex, rank));
+bool tensor_plane_index(TensorPlane plane, uint rank, uint64_t linearIndex, out uint index[6]) {
+    for (uint axis = 0u; axis < 6u; ++axis) {
+        index[axis] = 0u;
     }
+    for (int axis = int(rank) - 1; axis >= 0; --axis) {
+        uint64_t dimension = uint64_t(plane.dimensions[axis]);
+        index[axis] = uint(linearIndex % dimension);
+        linearIndex /= dimension;
+    }
+    return linearIndex == uint64_t(0);
+}
+
+uint64_t mxfp_invocation_index(uint workGroupSizeX) {
+    return uint64_t(gl_GlobalInvocationID.x) +
+           uint64_t(gl_GlobalInvocationID.y) * uint64_t(gl_NumWorkGroups.x) * uint64_t(workGroupSizeX);
+}
+
+void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint srcIndex[6], uint srcRank,
+                uint dstIndex[6], uint dstRank) {
+    write_plane_byte(dst.values, dstIndex, dstRank, read_plane_byte(src.values, srcIndex, srcRank));
+    // Every operation using this helper preserves complete innermost blocks.
+    // One invocation writes each output scale, avoiding overlapping byte writes.
+    if (dstIndex[dstRank - 1u] % 32u == 0u) {
+        uint srcScaleIndex[6] = srcIndex;
+        uint dstScaleIndex[6] = dstIndex;
+        srcScaleIndex[srcRank - 1u] /= 32u;
+        dstScaleIndex[dstRank - 1u] /= 32u;
+        write_plane_byte(dst.scales, dstScaleIndex, dstRank,
+                          read_plane_byte(src.scales, srcScaleIndex, srcRank));
+    }
+}
+
+void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint index[6], uint rank) {
+    copy_mxfp8(src, dst, index, rank, index, rank);
 }
