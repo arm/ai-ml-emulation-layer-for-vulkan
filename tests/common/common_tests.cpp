@@ -347,6 +347,9 @@ TEST(MLEmulationLayerUtils, StorageEncodingAndArithmeticTypesMatchNumericPropert
          "float16_t"},
         {VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, false, true, "-448", "448", "float8_e4m3_t", 0x664E,
          "float16_t"},
+#ifdef VK_ARM_tensors2
+        {VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, false, true, "-2.0", "1.984375", "mxint8_t", 0x6649, "float"},
+#endif
         legacyFormat<int32_t>(VK_FORMAT_R32_SINT, "int"),
         legacyFormat<uint32_t>(VK_FORMAT_R32_UINT, "uint32_t", "u"),
         legacyFormat<float>(VK_FORMAT_R32_SFLOAT, "float"),

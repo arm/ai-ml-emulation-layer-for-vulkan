@@ -571,9 +571,10 @@ Both imports use the existing TOSA decoder, constructors and shaders. A module
 may mix `TOSA.001000.1` and `TOSA.1x.1`; each instruction selects its decoder
 using its import ID.
 
-`CONV2D` supports MXFP8 inputs, weights, or both.
-Each block of 32 input channels shares one E8M0 scale across its E4M3FN or
-E5M2 values. Supply a constant `[1]` tensor containing FP32 zero for each
+`CONV2D` supports MXFP8 and MXINT8 inputs, weights, or both. Each block of
+32 input channels shares one E8M0 scale across its E4M3FN, E5M2 or MXINT8
+values. MXINT8 values are signed bytes divided by 64 before applying the
+scale. Supply a constant `[1]` tensor containing FP32 zero for each
 block-scaled operand. FP16 and BF16 outputs support accumulation in the
 output precision or FP32. FP32 outputs use FP32 accumulation. The bias
 type matches the output type. Build with matching draft Vulkan® Headers,

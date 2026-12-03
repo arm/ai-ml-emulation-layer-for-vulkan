@@ -240,6 +240,7 @@ constexpr ArithmeticTypeInfo bfloat16Type{
     false, true, "-3.3895313892515355e+38", "3.3895313892515355e+38", "bfloat16_t", "0x6642", "float"};
 constexpr ArithmeticTypeInfo float8e5m2Type{false, true, "-57344", "57344", "float8_e5m2_t", "0x664D", "float16_t"};
 constexpr ArithmeticTypeInfo float8e4m3Type{false, true, "-448", "448", "float8_e4m3_t", "0x664E", "float16_t"};
+constexpr ArithmeticTypeInfo mxint8Type{false, true, "-2.0", "1.984375", "mxint8_t", "0x6649", "float"};
 constexpr ArithmeticTypeInfo int32Type{true, true, "-2147483648", "2147483647", "int", "0x6934", "int"};
 constexpr ArithmeticTypeInfo uint32Type{true, false, "0u", "4294967295u", "uint32_t", "0x7534", "uint32_t"};
 constexpr ArithmeticTypeInfo float32Type{false,
@@ -283,6 +284,9 @@ constexpr FormatInfo float16Format{ScalarType::Float16, 16, false, "float16_t"};
 constexpr FormatInfo bfloat16Format{ScalarType::BFloat16, 16, false, "bfloat16_t"};
 constexpr FormatInfo float8e4m3Format{ScalarType::Float8E4M3, 8, false, "float8_e4m3_t"};
 constexpr FormatInfo float8e5m2Format{ScalarType::Float8E5M2, 8, false, "float8_e5m2_t"};
+#ifdef VK_ARM_tensors2
+constexpr FormatInfo mxint8Format{ScalarType::MxInt8, 8, false, "mxint8_t"};
+#endif
 constexpr FormatInfo float32Format{ScalarType::Float32, 32, false, "float"};
 constexpr FormatInfo doubleFormat{ScalarType::Float64, 64, false, "double"};
 } // namespace
@@ -350,6 +354,10 @@ const FormatInfo *getFormatInfo(const VkFormat format) {
         return &float8e5m2Format;
     case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM:
         return &float8e4m3Format;
+#ifdef VK_ARM_tensors2
+    case VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM:
+        return &mxint8Format;
+#endif
     case VK_FORMAT_R32_SINT:
         return &int32Format;
     case VK_FORMAT_R32_UINT:
@@ -395,6 +403,8 @@ const ArithmeticTypeInfo *getArithmeticTypeInfo(ScalarType type) {
         return &float8e4m3Type;
     case ScalarType::Float8E5M2:
         return &float8e5m2Type;
+    case ScalarType::MxInt8:
+        return &mxint8Type;
     case ScalarType::Float32:
         return &float32Type;
     case ScalarType::Float64:

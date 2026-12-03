@@ -17,8 +17,10 @@
   or both can use FP8/E8M0 `[32]` blocks.
   Enable `VMEL_ENABLE_TOSA_1X` and use matching draft Headers and Tools with
   the scaled-type optimizer fix.
-- Support FP16 and BF16 outputs with matching or FP32 accumulation. Each
-  block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
+- Support FP16 and BF16 outputs with matching or FP32 accumulation, and extend
+  block-scaled `CONV2D` and intermediate storage to MXINT8/E8M0 tensors.
+  Each block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
+  MXINT8 values use signed-byte values divided by 64 before block scaling.
 - Added experimental block-scaled Concat.
 - Added experimental block-scaled Reshape.
 

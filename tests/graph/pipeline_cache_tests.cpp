@@ -305,6 +305,16 @@ TEST(PipelineCache, MotionShadersAvailableWithoutGlslCompilation) {
     }
 }
 
+#ifdef VK_ARM_tensors2
+TEST(PipelineCache, RejectsMxInt8WithoutScaledShaderSupport) {
+    const auto cache = std::make_shared<PipelineCache>(nullptr, 0, VK_NULL_HANDLE);
+    constexpr auto mxint8 = VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
+    EXPECT_THROW(graph_op::Conv2D::createSpirv(cache, mxint8, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_SFLOAT, 3),
+                 std::runtime_error);
+    EXPECT_THROW(graph_op::Negate::createSpirv(cache, mxint8), std::runtime_error);
+}
+#endif
+
 TEST(PipelineCache, ReportsMissingVariant) {
     PipelineCache cache{nullptr, 0, VK_NULL_HANDLE};
     try {
