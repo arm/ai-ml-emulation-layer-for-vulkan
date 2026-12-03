@@ -51,6 +51,9 @@
 
 ### Build, Packaging & Dependencies
 
+- **Breaking build change.** Source builds now require CMake 3.31 or later
+  and Ninja 1.11 or later. Standalone documentation builds also require
+  CMake 3.31 or later.
 - Locked development tooling with `uv.lock` in place of the tooling
   requirements file.
 - Added GCC code coverage reporting for native Linux unit-test builds.
