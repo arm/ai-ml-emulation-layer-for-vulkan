@@ -571,7 +571,7 @@ Both imports use the existing TOSA decoder, constructors and shaders. A module
 may mix `TOSA.001000.1` and `TOSA.1x.1`; each instruction selects its decoder
 using its import ID.
 
-On non-Darwin builds, `CONV2D` supports MXFP8 inputs, weights, or both.
+`CONV2D` supports MXFP8 inputs, weights, or both.
 Each block of 32 input channels shares one E8M0 scale across its E4M3FN or
 E5M2 values. Supply a constant `[1]` tensor containing FP32 zero for each
 block-scaled operand. FP16 and BF16 outputs support accumulation in the

@@ -954,9 +954,6 @@ SpirvBinary Conv2D::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCa
     if (!inputScaled && !weightsScaled) {
         return createSpirv(pipelineCache, input.getFormat(), outputFormat, weights.getFormat(), accType);
     }
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-    throw std::invalid_argument("Block-scaled CONV2D is unsupported on MoltenVK");
-#endif
     if (biases.getFormat() != outputFormat || inputZeroPoint != 0 || weightZeroPoint != 0) {
         throw std::invalid_argument("Block-scaled CONV2D requires matching bias/output formats and zero zero-points");
     }

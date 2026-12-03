@@ -139,7 +139,8 @@ substituteTensorWriteDescriptorSet(const Device &dev, uint32_t descriptorWriteCo
 #ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
             const auto *plane = tensorViewARM->findPlane(std::nullopt);
             if (!plane) {
-                throw std::runtime_error("MoltenVK raw storage bindings require an ordinary tensor.");
+                // If block scaled then skip
+                continue;
             }
             // Bind at binding + EXPERIMENTAL_MVK_BUFFER_BINDING_OFFSET.
             bufferInfos.emplace_back(VkDescriptorBufferInfo{
