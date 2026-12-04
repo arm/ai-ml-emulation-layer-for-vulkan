@@ -3,14 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define IN_T %in_t_storage%
-#define OUT_T %out_t_storage%
-#define WEIGHT_T %weight_t_storage%
-#define TYPE_IN %in_t_type%
-#define TYPE_WEIGHT %weight_t_type%
-#define TYPE_OUT %out_t_type%
-#define TYPE_ACC %acc_t_type%
-#define ACC_T %acc_t%
+#if TYPE_ACC == TYPE_HALF
+    #define PRODUCT_TO_ACC(value) encode_from_f32_rne(value, float16_t(0))
+#else
+    #define PRODUCT_TO_ACC(value) ACC_T(value)
+#endif
 
 #if TYPE_ACC == TYPE_INT64
     #define VEC4 i64vec4
@@ -84,32 +81,29 @@ void main() {
                     VEC4 mul2 = outValue * outWeight2;
                     VEC4 mul3 = outValue * outWeight3;
                     for (uint idx = 0; idx < 4 && ic + idx < IC; ++idx) {
-                        acc[0] += ACC_T(mul0[idx]);
-                        acc[1] += ACC_T(mul1[idx]);
-                        acc[2] += ACC_T(mul2[idx]);
-                        acc[3] += ACC_T(mul3[idx]);
+                        acc[0] += PRODUCT_TO_ACC(mul0[idx]);
+                        acc[1] += PRODUCT_TO_ACC(mul1[idx]);
+                        acc[2] += PRODUCT_TO_ACC(mul2[idx]);
+                        acc[3] += PRODUCT_TO_ACC(mul3[idx]);
                     }
                 }
             }
         }
     }
 
+    OUT_T bias[4];
     if (tensorSizeARM(biasesData, 0) == 1) {
-        OUT_T bias;
-        tensorReadARM(biasesData, uint[](0), bias);
-        acc[0] += CONV_TO_ACC_BIAS(bias);
-        acc[1] += CONV_TO_ACC_BIAS(bias);
-        acc[2] += CONV_TO_ACC_BIAS(bias);
-        acc[3] += CONV_TO_ACC_BIAS(bias);
+        OUT_T scalar;
+        tensorReadARM(biasesData, uint[](0), scalar);
+        bias = OUT_T[](scalar, scalar, scalar, scalar);
     } else {
-        OUT_T bias[4];
         tensorReadARM(biasesData, uint[](oc), bias);
-        acc[0] += CONV_TO_ACC_BIAS(bias[0]);
-        acc[1] += CONV_TO_ACC_BIAS(bias[1]);
-        acc[2] += CONV_TO_ACC_BIAS(bias[2]);
-        acc[3] += CONV_TO_ACC_BIAS(bias[3]);
+    }
+
+    OUT_T outData[4];
+    for (uint lane = 0; lane < 4; ++lane) {
+        outData[lane] = add_convolution_bias(acc[lane], bias[lane]);
     }
     uint index[] = {n, oy, ox, oc};
-    OUT_T outData[4] = OUT_T[](CONV_ACC_TO_OUT(acc[0]), CONV_ACC_TO_OUT(acc[1]), CONV_ACC_TO_OUT(acc[2]), CONV_ACC_TO_OUT(acc[3]));
     tensorWriteARM(outputData, index, outData);
 }

@@ -3,15 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define IN_T %in_t_storage%
-#define OUT_T %out_t_storage%
-#define WEIGHT_T %weight_t_storage%
-#define TYPE_IN %in_t_type%
-#define TYPE_WEIGHT %weight_t_type%
-#define TYPE_OUT %out_t_type%
-#define TYPE_ACC %acc_t_type%
-#define ACC_T %acc_t%
-
 layout(local_size_x = %warpX%) in;
 
 layout(push_constant) uniform PushConstants {
@@ -96,9 +87,5 @@ void main() {
 
     OUT_T bias;
     tensorReadARM(biasesData, uint[](tensorSizeARM(biasesData, 0) == 1 ? 0 : oc), bias);
-    ACC_T bias_acc = CONV_TO_ACC_BIAS(bias);
-    ACC_T sum = bias_acc + acc;
-    OUT_T outVal = CONV_ACC_TO_OUT(sum);
-
-    tensorWriteARM(outputData, index, outVal);
+    tensorWriteARM(outputData, index, add_convolution_bias(acc, bias));
 }

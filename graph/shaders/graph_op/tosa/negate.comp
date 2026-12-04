@@ -9,12 +9,6 @@
 #define MIN %in_out_t_lowest%
 #define MAX %in_out_t_max%
 
-#if IS_BFLOAT(TYPE_IN_OUT)
-    #define COMP_T float
-#else
-    #define COMP_T ACC_T
-#endif
-
 layout(local_size_x = %warpX%) in;
 
 layout(push_constant) uniform PushConstants {
@@ -34,14 +28,14 @@ void main() {
     STORAGE_T valueRaw;
     tensorReadARM(inputData, index, valueRaw);
 
-    COMP_T value = DECODE_STORAGE_TO_COMP(valueRaw, TYPE_IN_OUT, COMP_T);
-    COMP_T res = COMP_T(pushConstants.inputZeroPoint) - value + COMP_T(pushConstants.outputZeroPoint);
+    ACC_T value = DECODE_STORAGE_TO_COMP(valueRaw, TYPE_IN_OUT, ACC_T);
+    ACC_T res = ACC_T(pushConstants.inputZeroPoint) - value + ACC_T(pushConstants.outputZeroPoint);
 
 #if IS_BFLOAT(TYPE_IN_OUT)
-    COMP_T outValue = isnan(float(value)) ? value : (isinf(float(value)) ? COMP_T(-value) : res);
+    ACC_T outValue = isnan(float(value)) ? value : (isinf(float(value)) ? ACC_T(-value) : res);
 #else
-    COMP_T outValue =
-        isnan(float(value)) ? value : (isinf(float(value)) ? COMP_T(-value) : clamp(res, COMP_T(MIN), COMP_T(MAX)));
+    ACC_T outValue =
+        isnan(float(value)) ? value : (isinf(float(value)) ? ACC_T(-value) : clamp(res, ACC_T(MIN), ACC_T(MAX)));
 #endif
 
     tensorWriteARM(outputData, index, ENCODE_COMP_TO_STORAGE(outValue, STORAGE_T, TYPE_IN_OUT));

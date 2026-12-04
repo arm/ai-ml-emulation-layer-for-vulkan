@@ -71,5 +71,5 @@ void main() {
     acc = clamp(acc, ACC_T(MIN), ACC_T(MAX));
 #endif
 
-    tensorWriteARM(outputData, index, ENCODE_COMP_TO_STORAGE(float(acc), STORAGE_T, TYPE_IN_OUT));
+    tensorWriteARM(outputData, index, ENCODE_COMP_TO_STORAGE_RNE(float(acc), STORAGE_T, TYPE_IN_OUT));
 }
