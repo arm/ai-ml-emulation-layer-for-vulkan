@@ -90,9 +90,6 @@ class MxShaders : public testing::Test {
     void SetUp() override { setUpDevice(false); }
 
     void setUpDevice(bool graph) {
-#    ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-        GTEST_SKIP() << "Block-scaled tensor tests require native Vulkan device addresses";
-#    endif
         auto context = std::make_shared<vk::raii::Context>();
         graphDevice = graph;
         std::vector<const char *> layers{"VK_LAYER_ML_Tensor_Emulation"};
@@ -104,6 +101,14 @@ class MxShaders : public testing::Test {
         }
         auto instance = std::make_shared<utilities::Instance>(context, layers);
         auto physical = std::make_shared<utilities::PhysicalDevice>(instance, extensions);
+        const auto supported =
+            (&*physical).getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features>();
+        const auto &vulkan12 = supported.get<vk::PhysicalDeviceVulkan12Features>();
+        if (!vulkan12.bufferDeviceAddress || !supported.get<vk::PhysicalDeviceFeatures2>().features.shaderInt64 ||
+            !vulkan12.storageBuffer8BitAccess || !vulkan12.shaderInt8) {
+            GTEST_SKIP() << "MXFP shaders require buffer device addresses, 64-bit integer arithmetic and "
+                            "8-bit storage and arithmetic";
+        }
         vk::PhysicalDeviceFeatures2 features{};
         features.features.shaderInt64 = VK_TRUE;
         vk::PhysicalDeviceTensors2FeaturesARM tensors2{};
