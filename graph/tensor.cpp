@@ -148,6 +148,15 @@ void TensorDescriptor::setBlockScaling(TensorDescriptor::BlockScaling scaling,
         std::any_of(scaling.blockShape.begin(), scaling.blockShape.end(), [](uint32_t size) { return size == 0; })) {
         throw std::invalid_argument("Invalid graph tensor block scaling metadata");
     }
+    VkPhysicalDeviceBufferDeviceAddressFeatures addressFeatures{};
+    addressFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &addressFeatures;
+    loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+    if (!addressFeatures.bufferDeviceAddress) {
+        throw std::invalid_argument("Block-scaled graph operations require bufferDeviceAddress support");
+    }
     const bool supportedScaling = isSupportedBlockScaling(scaling);
     if (scalePlane || (supportedScaling && isByteMxFormat(format))) {
         if (!supportedScaling || dimensions.empty()) {

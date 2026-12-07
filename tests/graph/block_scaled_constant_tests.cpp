@@ -37,6 +37,10 @@ class BlockScaledConstants : public testing::Test {
     static BlockScaledConstants &state(VkDevice device) { return *reinterpret_cast<BlockScaledConstants *>(device); }
 
     static void VKAPI_CALL properties(VkPhysicalDevice, VkPhysicalDeviceProperties *properties) { *properties = {}; }
+    static void VKAPI_CALL features(VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+        auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
+        addressFeatures->bufferDeviceAddress = VK_TRUE;
+    }
     static void VKAPI_CALL queues(VkPhysicalDevice, uint32_t *count, VkQueueFamilyProperties *properties) {
         if (properties) {
             properties[0] = {};
@@ -120,6 +124,7 @@ class BlockScaledConstants : public testing::Test {
     }
 
     void SetUp() override {
+        loader->vkGetPhysicalDeviceFeatures2 = features;
         loader->vkGetPhysicalDeviceProperties = properties;
         loader->vkGetPhysicalDeviceQueueFamilyProperties = queues;
         loader->vkGetPhysicalDeviceMemoryProperties = memoryProperties;

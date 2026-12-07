@@ -33,6 +33,10 @@ TEST(GraphExtInstContext, ReplicatedPatternExpansionRejectsNonDivisibleCounts) {
 #ifdef VK_ARM_tensors2
 void expectScaledConcatRejection(VkFormat format, const char *diagnostic) {
     auto loader = std::make_shared<vk::detail::DispatchLoaderDynamic>();
+    loader->vkGetPhysicalDeviceFeatures2 = [](VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+        auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
+        addressFeatures->bufferDeviceAddress = VK_TRUE;
+    };
     loader->vkGetPhysicalDeviceProperties = [](VkPhysicalDevice, VkPhysicalDeviceProperties *properties) {
         *properties = {};
     };
@@ -68,13 +72,6 @@ TEST(GraphExtInstContext, RejectsPackedScaledConcatBeforePipelineCreation) {
         expectScaledConcatRejection(format, "Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
     }
 }
-
-#    ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-TEST(GraphExtInstContext, RejectsScaledConcatOnDarwinBeforeShaderLookup) {
-    expectScaledConcatRejection(VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM,
-                                "Block-scaled layout operations are unavailable in this Darwin build");
-}
-#    endif
 
 TEST(GraphExtInstContext, RetainsAndValidatesScaledTensorMetadata) {
     const std::string source = R"(
@@ -122,6 +119,10 @@ OpGraphEndARM
     const auto position = source.find(blockConstant);
     ASSERT_NE(position, std::string::npos);
     auto loader = std::make_shared<vk::detail::DispatchLoaderDynamic>();
+    loader->vkGetPhysicalDeviceFeatures2 = [](VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+        auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
+        addressFeatures->bufferDeviceAddress = VK_TRUE;
+    };
     loader->vkGetPhysicalDeviceProperties = [](VkPhysicalDevice, VkPhysicalDeviceProperties *properties) {
         *properties = {};
     };

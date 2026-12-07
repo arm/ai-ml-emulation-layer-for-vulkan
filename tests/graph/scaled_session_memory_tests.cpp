@@ -64,6 +64,10 @@ class ScaledSessionMemory : public testing::TestWithParam<int> {
         destroyed = 0;
         memoryQueries = 0;
         loader = std::make_shared<vk::detail::DispatchLoaderDynamic>();
+        loader->vkGetPhysicalDeviceFeatures2 = [](VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+            auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
+            addressFeatures->bufferDeviceAddress = VK_TRUE;
+        };
         loader->vkGetPhysicalDeviceProperties = [](VkPhysicalDevice, VkPhysicalDeviceProperties *properties) {
             *properties = {};
         };
@@ -165,6 +169,17 @@ class ScaledSessionMemory : public testing::TestWithParam<int> {
         }
     }
 };
+
+TEST_P(ScaledSessionMemory, RejectsScaledTensorWithoutBufferDeviceAddress) {
+    loader->vkGetPhysicalDeviceFeatures2 = [](VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+        auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
+        addressFeatures->bufferDeviceAddress = VK_FALSE;
+    };
+    auto tensor = graph->makeTensor(VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, {64}, {1});
+    EXPECT_THROW(tensor->setBlockScaling({VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, {32}}),
+                 std::invalid_argument);
+    EXPECT_FALSE(tensor->getBlockScaling().has_value());
+}
 
 TEST_P(ScaledSessionMemory, ReservesAndBindsBothPlanesWithOwnedDescriptions) {
     auto first = scaledTensor();

@@ -592,7 +592,6 @@ TEST_F(MxShaders, MxInt8SignedDecodeAndPlaneCopy) {
     EXPECT_EQ(decoded.element<float>(0, 3 * 256 + 0x80), -2.0f);
 }
 
-#    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
     for (const auto format : {e4m3, mxint8}) {
         SCOPED_TRACE(format);
@@ -788,7 +787,6 @@ OpGraphEndARM
     malformed.replace(at, std::strlen("RESIZE %u1"), "RESIZE %u2");
     runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "MXFP8 RESIZE requires nearest mode");
 }
-#    endif
 
 TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
     constexpr VkFormat fp16 = VK_FORMAT_R16_SFLOAT;
@@ -1055,7 +1053,6 @@ TEST_F(MxGraphs, Conv2DRejectsMismatchedMetadataAndZeroPoints) {
     runGraph(bindings, original, VK_ERROR_UNKNOWN);
 }
 
-#    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 class MxLayoutGraphs : public MxGraphs, public testing::WithParamInterface<VkFormat> {
   protected:
     template <size_t N> static std::string layoutGraphDeclarations(const std::array<Operand *, N> &bindings) {
@@ -1341,8 +1338,6 @@ const auto layoutFormatName = [](const testing::TestParamInfo<VkFormat> &info) {
 };
 INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8), layoutFormatName);
 INSTANTIATE_TEST_SUITE_P(Fp8Formats, Fp8LayoutGraphs, testing::Values(e4m3, e5m2), layoutFormatName);
-
-#    endif
 
 #endif // VMEL_ENABLE_TOSA_1X && defined(VK_ARM_tensors2)
 

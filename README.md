@@ -582,7 +582,7 @@ type matches the output type. Build with matching draft Vulkan® Headers,
 SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
-On non-Darwin builds, the experimental import also supports block-scaled
+The experimental import also supports block-scaled
 `CONCAT` and `RESHAPE` with FP8 or MXINT8 values and E8M0 scales. Nearest
 `RESIZE` supports FP8 E4M3 or E5M2 values with E8M0 scales. Inputs and outputs
 must use the same value format, with complete blocks of 32 values along the
