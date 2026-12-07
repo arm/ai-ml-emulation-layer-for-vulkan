@@ -44,6 +44,8 @@
   resources.
 - Added packed FP4/FP6 and MXINT8 value-plane storage for block-scaled
   tensors, including packed byte sizes and derived strides.
+- Report data-graph support for FP4, FP6 and MXINT8 value formats and the
+  E8M0 scale format for both linear and optimal tensor tiling.
 - Fixed copies of packed FP4/FP6 and MXINT8 tensor planes between different
   strides.
 - Added per-plane device memory queries for block-scaled tensors using
