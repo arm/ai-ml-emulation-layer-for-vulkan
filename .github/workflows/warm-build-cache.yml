@@ -5,8 +5,11 @@
 name: Warm build cache
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    # Run at 19:10 UK local time every Monday through Friday.
+    - cron: "10 19 * * 1-5"
+      timezone: "Europe/London"
+  workflow_dispatch:
 
 permissions:
   contents: read
