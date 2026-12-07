@@ -13,6 +13,9 @@
 #include "mlel/utils.hpp"
 
 #include <numeric>
+#include <optional>
+#include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 
 namespace mlsdk::el::utilities {
 
@@ -285,14 +288,14 @@ GraphPipeline::GraphPipeline(std::shared_ptr<Device> &_device, const DescriptorM
                              bool _hostMemory)
     : PipelineBase(_device, _descriptorMap, _spirv), graphConstants{_graphConstants},
       // Runtime options and pipeline object.
-      hostMemory{_hostMemory}, pipeline{createPipeline()} {}
+      hostMemory{_hostMemory}, pipeline{createPipeline(_spirv)} {}
 
 GraphPipeline::GraphPipeline(std::shared_ptr<Device> &_device, const DescriptorMap &_descriptorMap,
                              const std::shared_ptr<vk::raii::PipelineLayout> &_pipelineLayout,
                              const GraphConstants &_graphConstants, const std::vector<uint32_t> &_spirv,
                              bool _hostMemory)
     : PipelineBase(_device, _descriptorMap, _pipelineLayout, _spirv), graphConstants{_graphConstants},
-      hostMemory{_hostMemory}, pipeline{createPipeline()} {}
+      hostMemory{_hostMemory}, pipeline{createPipeline(_spirv)} {}
 
 void GraphPipeline::dispatch(const vk::raii::CommandBuffer &commandBuffer,
                              const vk::raii::DescriptorSets &descriptorSets) {
@@ -385,7 +388,21 @@ void GraphPipeline::clearSessions() { sessions.clear(); }
 
 const vk::raii::Pipeline &GraphPipeline::getPipeline() const { return pipeline; }
 
-vk::raii::Pipeline GraphPipeline::createPipeline() const {
+vk::raii::Pipeline GraphPipeline::createPipeline(const std::vector<uint32_t> &spirv) const {
+    std::optional<std::string> entryPoint;
+    spvtools::SpirvTools tools{SPV_ENV_VULKAN_1_3};
+    const bool parsed = tools.Parse(
+        spirv, [](auto, const auto &) { return SPV_SUCCESS; },
+        [&](const spv_parsed_instruction_t &inst) {
+            if (inst.opcode == SpvOpGraphEntryPointARM && !entryPoint) {
+                entryPoint = reinterpret_cast<const char *>(inst.words + inst.operands[1].offset);
+            }
+            return SPV_SUCCESS;
+        });
+    if (!parsed || !entryPoint) {
+        throw std::runtime_error("SPIR-V module has no graph entry point");
+    }
+
     std::vector<vk::DataGraphPipelineResourceInfoARM> graphPipelineResourceInfos;
     uint32_t set = 0;
 
@@ -408,7 +425,7 @@ vk::raii::Pipeline GraphPipeline::createPipeline() const {
 
     const vk::DataGraphPipelineShaderModuleCreateInfoARM shaderModuleCreateInfo{
         *shaderModule,                           // shader module
-        "Graph Pipeline",                        // name
+        entryPoint->c_str(),                     // name
         nullptr,                                 // specialization info
         uint32_t(graphPipelineConstants.size()), // constant count
         graphPipelineConstants.data(),           // constants

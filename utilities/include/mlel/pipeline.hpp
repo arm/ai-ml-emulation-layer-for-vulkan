@@ -135,7 +135,7 @@ class GraphPipeline : public PipelineBase {
         void *pointer;
     };
 
-    vk::raii::Pipeline createPipeline() const;
+    vk::raii::Pipeline createPipeline(const std::vector<uint32_t> &spirv) const;
     vk::raii::DataGraphPipelineSessionARM createGraphPipelineSession() const;
     std::map<vk::DataGraphPipelineSessionBindPointARM, vk::MemoryRequirements>
     createMemoryRequirements(const vk::raii::DataGraphPipelineSessionARM &graphPipelineSession) const;
