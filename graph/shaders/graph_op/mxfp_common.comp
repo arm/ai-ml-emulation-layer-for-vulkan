@@ -65,7 +65,30 @@ void write_plane_bf16(TensorPlane plane, uint index[6], uint rank, float value) 
     }
 }
 
-float decode_mxfp8(uint8_t raw, uint8_t scale, uint typeTag) {
+float decode_mxint8(uint8_t raw, uint8_t scale) {
+    if (scale == uint8_t(255)) {
+        return uintBitsToFloat(0x7fc00000u);
+    }
+    uint bits = uint(raw);
+    uint sign = (bits & 0x80u) << 24;
+    uint magnitude = sign == 0u ? bits : 256u - bits;
+    if (magnitude == 0u) {
+        return 0.0;
+    }
+    // MXINT8 is a signed byte divided by 64, multiplied by the E8M0 scale.
+    // Compose the result directly to retain subnormals and avoid an intermediate scale overflow.
+    int leading = findMSB(magnitude);
+    int power = leading - 6 + int(scale) - 127;
+    uint significand = magnitude << uint(23 - leading);
+    if (power > 127) {
+        return uintBitsToFloat(sign | 0x7f800000u);
+    }
+    uint result = power < -126 ? significand >> uint(-126 - power)
+                              : (uint(power + 127) << 23) | (significand & 0x7fffffu);
+    return uintBitsToFloat(sign | result);
+}
+
+float decode_scaled_fp8(uint8_t raw, uint8_t scale, uint typeTag) {
     uint bits = uint(raw);
     uint sign = (bits & 0x80u) << 24;
     uint fractionBits = typeTag == TYPE_FLOAT8_E4M3 ? 3u : 2u;
@@ -103,22 +126,29 @@ float decode_mxfp8(uint8_t raw, uint8_t scale, uint typeTag) {
     return uintBitsToFloat(sign | magnitude);
 }
 
+float decode_mx8(uint8_t raw, uint8_t scale, uint typeTag) {
+    if (typeTag == TYPE_MXINT8) {
+        return decode_mxint8(raw, scale);
+    }
+    return decode_scaled_fp8(raw, scale, typeTag);
+}
+
 // Ordinary FP8 and BF16 operands use their backing plane for bitwise access.
 float read_plane_reduced(TensorPlane plane, uint index[6], uint rank, uint typeTag) {
     if (IS_FLOAT8(typeTag)) {
         // An E8M0 scale of 127 represents one for an ordinary FP8 operand.
-        return decode_mxfp8(read_plane_byte(plane, index, rank), uint8_t(127), typeTag);
+        return decode_mx8(read_plane_byte(plane, index, rank), uint8_t(127), typeTag);
     }
     uint64_t offset;
     return tensor_plane_offset(plane, index, rank, offset)
         ? decode_to_f32(BFloat16Element(plane.address + offset).bits) : 0.0;
 }
 
-float read_mxfp8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) {
+float read_mx8(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag) {
     uint scaleIndex[6] = index;
     scaleIndex[rank - 1u] /= 32u;
-    return decode_mxfp8(read_plane_byte(descriptor.values, index, rank),
-                        read_plane_byte(descriptor.scales, scaleIndex, rank), typeTag);
+    return decode_mx8(read_plane_byte(descriptor.values, index, rank),
+                      read_plane_byte(descriptor.scales, scaleIndex, rank), typeTag);
 }
 
 bool tensor_plane_index(TensorPlane plane, uint rank, uint64_t linearIndex, out uint index[6]) {

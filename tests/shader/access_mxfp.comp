@@ -30,11 +30,11 @@ void main() {
     float value;
 #if %scaled%
     copy_mxfp8(inputMx, outputMx, index, RANK);
-    value = read_mxfp8(inputMx, index, RANK, %in_t_type%);
+    value = read_mx8(inputMx, index, RANK, %in_t_type%);
 #else
     uint8_t raw = read_plane_byte(inputPlane, index, RANK);
     write_plane_byte(outputPlane, index, RANK, raw);
-    value = decode_mxfp8(raw, uint8_t(127), %in_t_type%);
+    value = decode_mx8(raw, uint8_t(127), %in_t_type%);
 #endif
     write_plane_float(decodedPlane, index, RANK, value);
 }

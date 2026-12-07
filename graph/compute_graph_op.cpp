@@ -51,14 +51,17 @@ bool isFp8ValueFormat(VkFormat format) {
            format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
 }
 
-std::string getMxfp8OperandShaderType(VkFormat format, bool scaled) {
-    const bool unscaledFloat = format == VK_FORMAT_R16_SFLOAT ||
-                               format == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM || format == VK_FORMAT_R32_SFLOAT;
-    if (!isFp8ValueFormat(format) && (scaled || !unscaledFloat)) {
+std::string getMxOperandShaderType(VkFormat format, bool scaled) {
+    const auto *storage = getFormatInfo(format);
+    const auto encoding = storage->encoding;
+    const bool fp8 = encoding == ScalarType::Float8E4M3 || encoding == ScalarType::Float8E5M2;
+    const bool unscaledFloat =
+        encoding == ScalarType::Float16 || encoding == ScalarType::BFloat16 || encoding == ScalarType::Float32;
+    const bool supported = fp8 || (scaled ? encoding == ScalarType::MxInt8 : unscaledFloat);
+    if (!supported) {
         throw std::invalid_argument("Unsupported operand format for block-scaled CONV2D");
     }
-    const auto *type = getTosaArithmeticTypeInfo(format, IntegerInterpretation::Signed);
-    return (scaled ? "mx32_e8m0_" : "") + std::string(type->glslType);
+    return (scaled ? "mx32_e8m0_" : "") + std::string(storage->glslType);
 }
 
 ScalarType accScalarType(uint32_t accType) {
@@ -1018,8 +1021,8 @@ SpirvBinary Conv2D::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCa
     if (!supportedOutput || (accumulator != ScalarType::Float32 && accumulator != outType->encoding)) {
         throw std::invalid_argument("Unsupported output/accumulator combination for block-scaled CONV2D");
     }
-    return pipelineCache->lookup("conv2d_mxfp", {getMxfp8OperandShaderType(input.getFormat(), inputScaled),
-                                                 getMxfp8OperandShaderType(weights.getFormat(), weightsScaled),
+    return pipelineCache->lookup("conv2d_mxfp", {getMxOperandShaderType(input.getFormat(), inputScaled),
+                                                 getMxOperandShaderType(weights.getFormat(), weightsScaled),
                                                  outType->glslType, getArithmeticTypeInfo(accumulator)->glslType});
 }
 

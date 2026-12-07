@@ -148,8 +148,8 @@ class ScaledSessionMemory : public testing::TestWithParam<int> {
                                                 std::make_shared<PipelineCache>(nullptr, 0, VK_NULL_HANDLE));
     }
 
-    std::shared_ptr<TensorDescriptor> scaledTensor() {
-        auto tensor = graph->makeTensor(VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, {64}, {1});
+    std::shared_ptr<TensorDescriptor> scaledTensor(VkFormat format = VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM) {
+        auto tensor = graph->makeTensor(format, {64}, {1});
         tensor->setBlockScaling({VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, {32}});
         return tensor;
     }
@@ -168,7 +168,7 @@ class ScaledSessionMemory : public testing::TestWithParam<int> {
 
 TEST_P(ScaledSessionMemory, ReservesAndBindsBothPlanesWithOwnedDescriptions) {
     auto first = scaledTensor();
-    auto second = scaledTensor();
+    auto second = scaledTensor(VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM);
     auto ordinary = graph->makeTensor(VK_FORMAT_R8_UINT, {64});
     for (const auto &descriptor : {first, second, ordinary}) {
         graph->makeInput(descriptor);

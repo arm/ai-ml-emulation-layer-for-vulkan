@@ -84,6 +84,7 @@ enum class ScalarType {
     BFloat16,
     Float32,
     Float64,
+    MxInt8,
 };
 
 // Properties of the actual Vulkan storage format. No operation semantics.

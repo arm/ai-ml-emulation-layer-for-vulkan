@@ -142,6 +142,9 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
     for (const auto &[format, valueRowStride, scaleRowStride] :
          {std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 0, 0},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM, 0, 0},
+          std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 0, 0},
+          std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 64, 0},
+          std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM, 0, 2},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 64, 0},
           std::tuple{VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, 0, 2}}) {
         SCOPED_TRACE(format);
@@ -168,6 +171,12 @@ TEST_F(BlockScaledConstants, InitializesBothPlanesFromOnePayload) {
         const auto valueSize = 64 * scaleStride;
         std::vector<uint8_t> payload(valueSize + 2 * scaleStride);
         std::fill_n(payload.begin(), valueSize, 0x38);
+        // Signed extrema and unit values must survive storage verbatim.
+        if (format == VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM) {
+            for (size_t i = 0; i < valueSize; ++i) {
+                payload[i] = std::array<uint8_t, 4>{0x00, 0x40, 0x7f, 0x80}[i % 4];
+            }
+        }
         payload[valueSize] = 0x7f;
         payload[valueSize + scaleStride] = 0x80;
         const std::array<VkTensorDescriptionARM, 2> planes{{

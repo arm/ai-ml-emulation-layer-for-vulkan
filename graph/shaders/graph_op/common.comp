@@ -31,12 +31,14 @@
 #define TYPE_BFLOAT16 0x6642 // "fB"
 #define TYPE_FLOAT8_E5M2 0x664D // "fM"
 #define TYPE_FLOAT8_E4M3 0x664E // "fN"
+#define TYPE_MXINT8 0x6649 // "fI"
 #define TYPE_DOUBLE 0x6638 // "f8"
 
 // Bfloat type
 #define bfloat16_t uint16_t
 #define float8_e4m3_t uint8_t
 #define float8_e5m2_t uint8_t
+#define mxint8_t uint8_t
 
 #define IS_BOOL(t) (t == TYPE_BOOL)
 #define IS_INTEGER(t) ((t >> 8) == 0x69)

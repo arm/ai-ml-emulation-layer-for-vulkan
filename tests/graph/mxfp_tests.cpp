@@ -27,6 +27,7 @@ namespace {
 
 #if VMEL_ENABLE_TOSA_1X && defined(VK_ARM_tensors2)
 
+constexpr VkFormat mxint8 = VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
 constexpr VkFormat e4m3 = VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM;
 constexpr VkFormat e5m2 = VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
 
@@ -37,6 +38,7 @@ struct FloatFormat {
 const std::map<VkFormat, FloatFormat> floatFormats{
     {e4m3, {"%e4", 0x38}},
     {e5m2, {"%e5", 0x3c}},
+    {mxint8, {"%i8", 0x40}},
     {VK_FORMAT_R16_SFLOAT, {"%f16", 0x3c00}},
     {VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM, {"%bf16", 0x3f80}},
     {VK_FORMAT_R32_SFLOAT, {"%f32", 0x3f800000}},
@@ -150,7 +152,7 @@ class MxShaders : public testing::Test {
         for (size_t plane = 0; plane < operand->dimensions.size(); ++plane) {
             const auto &dimensions = operand->dimensions[plane];
             auto &strides = operand->strides.emplace_back(dimensions.size());
-            strides.back() = plane == 0 ? utils::getFormatInfo(format)->bitWidth / 8 : 1;
+            strides.back() = plane == 0 ? utils::getFormatStorageBlock(format).byteSize : 1;
             for (size_t axis = dimensions.size() - 1; axis > 0; --axis) {
                 strides[axis - 1] = strides[axis] * dimensions[axis];
                 if (axis + 1 == dimensions.size()) {
@@ -194,7 +196,7 @@ class MxShaders : public testing::Test {
         auto &operand = tensor(format, shape, !scales.empty(), rowPadding);
         const uint32_t bits = floatFormats.at(format).oneBits;
         for (size_t i = 0; i < utils::getElementCount(shape); ++i) {
-            std::memcpy(&operand.element<uint8_t>(0, i), &bits, utils::getFormatInfo(format)->bitWidth / 8);
+            std::memcpy(&operand.element<uint8_t>(0, i), &bits, utils::getFormatStorageBlock(format).byteSize);
         }
         for (size_t i = 0; i < scales.size(); ++i) {
             operand.element<uint8_t>(1, i) = scales[i];
@@ -217,7 +219,7 @@ class MxShaders : public testing::Test {
         for (size_t set = 0; set < layouts.size(); ++set) {
             bindings[set]->writeDescriptor(dev, *sets[set], 0);
         }
-        const std::string type = format == e4m3 ? "float8_e4m3_t" : "float8_e5m2_t";
+        const auto type = std::string(utils::getFormatInfo(format)->glslType);
         const auto code = cache.lookup("access_mxfp", {scaled ? "mx32_e8m0_" + type : type});
         const vk::raii::ShaderModule module(
             dev, vk::ShaderModuleCreateInfo({}, code.size() * sizeof(uint32_t), code.data()));
@@ -277,6 +279,7 @@ OpCapability TensorsBlockScaledARM
 OpCapability Float16
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
+OpCapability MXInt8EXT
 OpCapability BFloat16TypeKHR
 OpExtension "SPV_ARM_graph"
 OpExtension "SPV_ARM_tensors"
@@ -308,12 +311,14 @@ OpMemoryModel Logical GLSL450
 %e4 = OpTypeFloat 8 Float8E4M3EXT
 %e5 = OpTypeFloat 8 Float8E5M2EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%i8 = OpTypeFloat 8 MXInt8EXT
 %array1 = OpTypeArray %u32 %u1
 %array2 = OpTypeArray %u32 %u2
 %array4 = OpTypeArray %u32 %u4
 %block = OpConstantComposite %array1 %u32val
 %mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
 %mx_e5 = OpTypeTensorScaledBlockARM %e5 %e8 %block
+%mx_i8 = OpTypeTensorScaledBlockARM %i8 %e8 %block
 %one_shape = OpConstantComposite %array1 %u1
 %two_shape = OpConstantComposite %array1 %u2
 %four_shape = OpConstantComposite %array1 %u4
@@ -516,6 +521,44 @@ TEST_F(MxShaders, ReadsAndCopiesBothPlanes) {
     }
 }
 
+TEST_F(MxShaders, MxInt8SignedDecodeAndPlaneCopy) {
+    // Use arithmetic on the raw unsigned byte so the reference never relies on
+    // implementation-defined uint8_t-to-int8_t conversion or a production codec.
+    const std::vector<uint8_t> scales{0, 1, 126, 127, 128, 129, 254, 255};
+    const std::vector<int64_t> shape{int64_t(scales.size()), 256};
+    auto &input = tensor(mxint8, shape, true, 32);
+    auto &output = tensor(mxint8, shape, true, 64);
+    auto &decoded = tensor(VK_FORMAT_R32_SFLOAT, shape);
+    for (size_t row = 0; row < scales.size(); ++row) {
+        for (size_t byte = 0; byte < 256; ++byte) {
+            input.element<uint8_t>(0, row * 256 + byte) = uint8_t(byte);
+        }
+        for (size_t block = 0; block < 8; ++block) {
+            input.element<uint8_t>(1, row * 8 + block) = scales[row];
+        }
+    }
+    run(mxint8, true, input, output, decoded);
+    for (size_t row = 0; row < scales.size(); ++row) {
+        for (size_t byte = 0; byte < 256; ++byte) {
+            const auto index = row * 256 + byte;
+            EXPECT_EQ(output.element<uint8_t>(0, index), byte);
+            const auto actual = decoded.element<float>(0, index);
+            if (scales[row] == 255) {
+                EXPECT_TRUE(std::isnan(actual)) << index;
+            } else {
+                const auto signedValue = byte < 128 ? int(byte) : int(byte) - 256;
+                const auto expected = float(std::ldexp(double(signedValue) / 64.0, int(scales[row]) - 127));
+                EXPECT_EQ(actual, expected) << index;
+            }
+        }
+        for (size_t block = 0; block < 8; ++block) {
+            EXPECT_EQ(output.element<uint8_t>(1, row * 8 + block), scales[row]);
+        }
+    }
+    EXPECT_EQ(decoded.element<float>(0, 4 * 256 + 0x40), 2.0f);
+    EXPECT_EQ(decoded.element<float>(0, 3 * 256 + 0x80), -2.0f);
+}
+
 #    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
     auto &input = tensor(e4m3, {4, 32}, true, 32);
@@ -633,6 +676,59 @@ TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
                                 ? output.element<float>(0, 0)
                                 : float(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), test.output));
         EXPECT_EQ(actual, test.scaled == 0 ? 65.0f : test.scaled == 3 ? 129.0f : 97.0f);
+        operands.clear();
+    }
+}
+
+TEST_F(MxGraphs, MxInt8Conv2DLegalRowsAndSignedValues) {
+    constexpr VkFormat fp16 = VK_FORMAT_R16_SFLOAT;
+    constexpr VkFormat bf16 = VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM;
+    constexpr VkFormat fp32 = VK_FORMAT_R32_SFLOAT;
+    struct Case {
+        VkFormat input, weight, output;
+        uint32_t accType, scaled;
+    };
+    // Authored rows from the TOSA operand/output sets, independent of shader generation.
+    const Case cases[] = {
+        {mxint8, fp32, fp32, 3, 1},   {fp32, mxint8, fp32, 3, 2},   {mxint8, mxint8, fp32, 3, 3},
+        {mxint8, e4m3, fp32, 3, 3},   {e5m2, mxint8, fp32, 3, 3},   {mxint8, fp16, fp16, 2, 1},
+        {fp16, mxint8, fp16, 3, 2},   {mxint8, bf16, bf16, 5, 1},   {bf16, mxint8, bf16, 3, 2},
+        {mxint8, mxint8, fp16, 3, 3}, {mxint8, mxint8, bf16, 5, 3},
+    };
+    for (const auto &test : cases) {
+        for (const int64_t channels : {32, 64}) {
+            SCOPED_TRACE(testing::Message() << test.input << " " << test.weight << " " << test.output << " "
+                                            << test.accType << " " << channels);
+            const auto count = size_t(channels / 32);
+            auto &input = ones(test.input, {1, 1, 1, channels},
+                               test.scaled & 1 ? std::vector<uint8_t>(count, 127) : std::vector<uint8_t>{}, 32);
+            auto &weight = ones(test.weight, {1, 1, 1, channels},
+                                test.scaled & 2 ? std::vector<uint8_t>(count, 127) : std::vector<uint8_t>{}, 64);
+            auto &signedOperand = test.input == mxint8 ? input : weight;
+            for (size_t i = 0; i < 32; ++i) {
+                signedOperand.element<uint8_t>(0, i) = 0x80;
+            }
+            if (channels == 64) {
+                signedOperand.element<uint8_t>(1, 1) = 128;
+            }
+            auto &bias = ones(test.output, {1});
+            auto &output = tensor(test.output, {1, 1, 1, 1});
+            const Bindings bindings{&input, &weight, &bias, &output};
+            ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, test.accType)));
+            const auto actual = test.output == fp32
+                                    ? output.element<float>(0, 0)
+                                    : float(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), test.output));
+            EXPECT_EQ(actual, channels == 32 ? -63.0f : 1.0f);
+            operands.clear();
+        }
+    }
+    for (const auto ordinary : {bf16, fp32}) {
+        auto &input = ones(ordinary, {1, 1, 1, 32});
+        auto &weight = ones(mxint8, {1, 1, 1, 32}, {127});
+        auto &bias = tensor(fp16, {1});
+        auto &output = tensor(fp16, {1, 1, 1, 1});
+        const Bindings bindings{&input, &weight, &bias, &output};
+        runGraph(bindings, graphSource(bindings), VK_ERROR_UNKNOWN);
         operands.clear();
     }
 }
