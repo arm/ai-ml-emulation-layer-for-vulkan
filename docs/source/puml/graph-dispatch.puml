@@ -20,7 +20,7 @@ participant Application as app
 participant "Graph layer" as graph
 participant "Lower Vulkan® chain" as lower
 app -> graph : vkUpdateDescriptorSets()\ntensor views
-graph -> graph : Track views; update existing mappings
+graph -> graph : Track tensor views for\nthe full written range
 app -> graph : vkCmdBindPipeline()\nvkCmdBindDescriptorSets()
 app -> graph : vkCmdDispatchDataGraphARM(session)
 graph -> graph : Resolve external compute descriptors\non first use; reuse on later use
