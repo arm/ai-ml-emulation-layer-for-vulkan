@@ -402,10 +402,12 @@ void GraphTosaExtInst::handleClamp(const Instruction *opExtInst, const std::stri
 
 void GraphTosaExtInst::handleConcat(const Instruction *opExtInst, const std::string &debugName) const {
     // OpExtInst <result id> <OpExtInstImport id> CONCAT axis [inputs]
-    assert(opExtInst->NumInOperands() > 2);
+    if (opExtInst->NumInOperands() < 4) {
+        throw std::invalid_argument("CONCAT requires an axis and at least one input");
+    }
 
     const auto &resultId = opExtInst->result_id();
-    const auto &axis = context.getConstScalar<uint32_t>(opExtInst->GetInOperand(2));
+    const auto axis = context.getIntegerConstScalar<uint32_t>(opExtInst->GetInOperand(2), "CONCAT axis");
 
     std::vector<std::shared_ptr<TensorDescriptor>> inputs;
     std::string inputsStr;

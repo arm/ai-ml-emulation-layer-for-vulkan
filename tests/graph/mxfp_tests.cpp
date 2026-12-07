@@ -111,7 +111,8 @@ class MxShaders : public testing::Test {
         }
         vk::PhysicalDeviceFeatures2 features{};
         features.features.shaderInt64 = VK_TRUE;
-        vk::PhysicalDeviceTensors2FeaturesARM tensors2{};
+        VkPhysicalDeviceTensors2FeaturesARM tensors2{};
+        tensors2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSORS_2_FEATURES_ARM;
         tensors2.tensorBlockScaled = VK_TRUE;
         vk::PhysicalDeviceDataGraphFeaturesARM dataGraph{};
         dataGraph.dataGraph = VK_TRUE;
@@ -363,7 +364,8 @@ OpGraphEndARM
         return source.str();
     }
 
-    void runGraph(const Bindings &bindings, const std::string &source, VkResult expected = VK_SUCCESS) {
+    void runGraph(const Bindings &bindings, const std::string &source, VkResult expected = VK_SUCCESS,
+                  const std::string &diagnostic = {}) {
         const auto &dev = &(*device);
         spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_3);
         tools.SetMessageConsumer([](spv_message_level_t, const char *, const spv_position_t &, const char *message) {
@@ -391,8 +393,15 @@ OpGraphEndARM
         const vk::DataGraphPipelineShaderModuleCreateInfoARM shader(*module, "main");
         const vk::DataGraphPipelineCreateInfoARM create({}, *layout, resources, &shader);
         vk::Pipeline handle;
+        if (!diagnostic.empty()) {
+            testing::internal::CaptureStdout();
+        }
         const auto result =
             (*dev).createDataGraphPipelinesARM({}, {}, 1, &create, nullptr, &handle, *dev.getDispatcher());
+        if (!diagnostic.empty()) {
+            const auto log = testing::internal::GetCapturedStdout();
+            EXPECT_NE(log.find(diagnostic), std::string::npos) << log;
+        }
         ASSERT_EQ(result, vk::Result(expected));
         if (result != vk::Result::eSuccess) {
             EXPECT_FALSE(handle);
@@ -654,6 +663,153 @@ TEST_F(MxGraphs, Conv2DRejectsMismatchedMetadataAndZeroPoints) {
     input.planes[1].dimensionCount = 0;
     runGraph(bindings, original, VK_ERROR_UNKNOWN);
 }
+
+#    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+class MxLayoutGraphs : public MxGraphs, public testing::WithParamInterface<VkFormat> {
+  protected:
+    static std::string layoutGraphDeclarations(const Bindings &bindings) {
+        const auto format = GetParam();
+        std::ostringstream source;
+        source << R"(
+OpCapability Shader
+OpCapability GraphARM
+OpCapability TensorsARM
+OpCapability TensorsBlockScaledARM
+OpCapability Float8EXT
+OpCapability Float8UnsignedE8M0EXT
+OpExtension "SPV_ARM_graph"
+OpExtension "SPV_ARM_tensors"
+OpExtension "SPV_ARM_tensors_block_scaled"
+OpExtension "SPV_EXT_float8"
+OpExtension "SPV_EXT_ocp_microscaling_types"
+%tosa = OpExtInstImport "TOSA.1x.1"
+OpMemoryModel Logical GLSL450
+OpName %mx_value "scaled element"
+)";
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            source << "OpDecorate %var" << i << " DescriptorSet 0\nOpDecorate %var" << i << " Binding " << i << '\n';
+        }
+        source << R"(
+%u32 = OpTypeInt 32 0
+%u0 = OpConstant %u32 0
+%u1 = OpConstant %u32 1
+%u2 = OpConstant %u32 2
+%u4 = OpConstant %u32 4
+%u32val = OpConstant %u32 32
+%e4 = OpTypeFloat 8 Float8E4M3EXT
+%e5 = OpTypeFloat 8 Float8E5M2EXT
+%e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%array1 = OpTypeArray %u32 %u1
+%array2 = OpTypeArray %u32 %u2
+%array4 = OpTypeArray %u32 %u4
+%block = OpConstantComposite %array1 %u32val
+)";
+        source << "%mx_value = OpTypeTensorScaledBlockARM " << (format == e4m3 ? "%e4" : "%e5") << " %e8 %block\n";
+        source << "%mx_other = OpTypeTensorScaledBlockARM " << (format == e4m3 ? "%e5" : "%e4") << " %e8 %block\n";
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            const auto &operand = *bindings[i];
+            const auto &shape = operand.dimensions[0];
+            for (size_t axis = 0; axis < shape.size(); ++axis) {
+                source << "%dim" << i << '_' << axis << " = OpConstant %u32 " << shape[axis] << '\n';
+            }
+            source << "%shape" << i << " = OpConstantComposite %array" << shape.size();
+            for (size_t axis = 0; axis < shape.size(); ++axis) {
+                source << " %dim" << i << '_' << axis;
+            }
+            const auto *elementType = operand.format == format ? "%mx_value" : "%mx_other";
+            source << "\n%type" << i << " = OpTypeTensorARM " << elementType << " %u" << shape.size() << " %shape" << i
+                   << "\n%ptr" << i << " = OpTypePointer UniformConstant %type" << i << "\n%var" << i
+                   << " = OpVariable %ptr" << i << " UniformConstant\n";
+        }
+        return source.str();
+    }
+
+    static constexpr const char *concatGraphEntry = R"(
+%graph_type = OpTypeGraphARM 3 %type0 %type1 %type2 %type3
+OpGraphEntryPointARM %graph "main" %var0 %var1 %var2 %var3
+%graph = OpGraphARM %graph_type
+%head = OpGraphInputARM %type0 %u0
+%tail = OpGraphInputARM %type1 %u1
+%right = OpGraphInputARM %type2 %u2
+%left = OpExtInst %type2 %tosa CONCAT %u0 %head %tail
+)";
+
+    static std::string concatGraphSource(const Bindings &bindings) {
+        return layoutGraphDeclarations(bindings) + concatGraphEntry + R"(
+%joined = OpExtInst %type3 %tosa CONCAT %u1 %left %right
+OpGraphSetOutputARM %joined %u0
+OpGraphEndARM
+)";
+    }
+};
+
+TEST_P(MxLayoutGraphs, BlockScaledConcat) {
+    const auto format = GetParam();
+    constexpr size_t headRows = 2;
+    constexpr size_t rows = 3;
+    constexpr size_t blockSize = 32;
+    auto &head = tensor(format, {headRows, blockSize}, true, 32);
+    auto &tail = tensor(format, {rows - headRows, blockSize}, true);
+    auto &right = tensor(format, {rows, blockSize}, true);
+    auto &output = tensor(format, {rows, 2 * blockSize}, true, 64);
+    uint8_t value = 1;
+    uint8_t scale = 120;
+    for (const auto *input : {&head, &tail, &right}) {
+        const auto inputRows = size_t(input->dimensions[0][0]);
+        for (size_t i = 0; i < inputRows * blockSize; ++i) {
+            input->element<uint8_t>(0, i) = value++;
+        }
+        for (size_t i = 0; i < inputRows; ++i) {
+            input->element<uint8_t>(1, i) = scale++;
+        }
+    }
+
+    const Bindings bindings{&head, &tail, &right, &output};
+    const auto source = concatGraphSource(bindings);
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+    for (size_t row = 0; row < rows; ++row) {
+        SCOPED_TRACE(row);
+        const auto &left = row < headRows ? head : tail;
+        const auto leftRow = row < headRows ? row : row - headRows;
+        for (size_t column = 0; column < blockSize; ++column) {
+            EXPECT_EQ(output.element<uint8_t>(0, row * 2 * blockSize + column),
+                      left.element<uint8_t>(0, leftRow * blockSize + column))
+                << "left value " << column;
+            EXPECT_EQ(output.element<uint8_t>(0, row * 2 * blockSize + blockSize + column),
+                      right.element<uint8_t>(0, row * blockSize + column))
+                << "right value " << column;
+        }
+        EXPECT_EQ(output.element<uint8_t>(1, row * 2), left.element<uint8_t>(1, leftRow));
+        EXPECT_EQ(output.element<uint8_t>(1, row * 2 + 1), right.element<uint8_t>(1, row));
+    }
+
+    const struct {
+        const char *from;
+        const char *to;
+        const char *diagnostic;
+    } invalid[] = {
+        {"CONCAT %u1 %left %right", "CONCAT %u1", "at least one input"},
+        {"CONCAT %u1", "CONCAT %u2", "valid axis"},
+    };
+    for (const auto &edit : invalid) {
+        SCOPED_TRACE(edit.to);
+        auto malformed = source;
+        const auto at = malformed.find(edit.from);
+        ASSERT_NE(at, std::string::npos);
+        malformed.replace(at, std::strlen(edit.from), edit.to);
+        runGraph(bindings, malformed, VK_ERROR_UNKNOWN, edit.diagnostic);
+    }
+    auto &mismatchedRight = tensor(format == e4m3 ? e5m2 : e4m3, {rows, blockSize}, true);
+    const Bindings mismatched{&head, &tail, &mismatchedRight, &output};
+    runGraph(mismatched, concatGraphSource(mismatched), VK_ERROR_UNKNOWN, "matching scaled");
+}
+
+INSTANTIATE_TEST_SUITE_P(Fp8Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2),
+                         [](const testing::TestParamInfo<VkFormat> &info) {
+                             return info.param == e4m3 ? "E4M3" : "E5M2";
+                         });
+
+#    endif
 
 #endif // VMEL_ENABLE_TOSA_1X && defined(VK_ARM_tensors2)
 

@@ -580,6 +580,9 @@ type matches the output type. Build with matching draft Vulkan® Headers,
 SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
+On non-Darwin builds, the experimental import also supports block-scaled
+`CONCAT` with FP8 values and E8M0 scales.
+
 Supplying optional operands to `CAST`, `GATHER` or `SCATTER` is unsupported,
 including explicitly supplied defaults. These forms, unknown operation
 opcodes and unknown TOSA imports (including `TOSA.001001.1`) are rejected

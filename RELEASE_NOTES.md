@@ -19,6 +19,7 @@
   the scaled-type optimizer fix.
 - Support FP16 and BF16 outputs with matching or FP32 accumulation. Each
   block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
+- Added experimental block-scaled Concat.
 
 ### Tensor Support
 
