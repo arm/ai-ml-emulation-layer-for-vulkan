@@ -21,8 +21,8 @@
   block-scaled `CONV2D` and intermediate storage to MXINT8/E8M0 tensors.
   Each block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
   MXINT8 values use signed-byte values divided by 64 before block scaling.
-- Added experimental block-scaled Concat.
-- Added experimental block-scaled Reshape.
+- Added experimental block-scaled `CONCAT` and `RESHAPE` for FP8/E8M0 and
+  MXINT8/E8M0 tensors, preserving paired values and scales.
 
 ### Tensor Support
 
