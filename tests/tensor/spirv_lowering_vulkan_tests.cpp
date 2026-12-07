@@ -14,6 +14,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1075,7 +1076,7 @@ TEST_F(TensorLoweringForVulkan, DirectArgmaxUsesDifferentInputAndOutputRanks) {
 TEST_F(TensorLoweringForVulkan, DirectArrayBoundsStridesAndSpecializedRanks) {
     const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
     ensureDevice();
-    for (const uint32_t length : {1u, 2u, 4u}) {
+    for (const uint32_t length : {1u, 2u, 3u, 4u}) {
         for (const bool specialized : {false, true}) {
             TensorShaderSource source;
             source.tensors = {{"source", "uint", "RANK", 0, 0},
@@ -1097,10 +1098,13 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
             uint values[LENGTH];
             tensorReadARM(source, coords, values);
             tensorWriteARM(results, uint[](0), values);
+            tensorReadARM(source, coords, values,
+                          gl_TensorOperandsNonTemporalARM | gl_TensorOperandsOutOfBoundsValueARM, 37u);
+            tensorWriteARM(results, uint[](LENGTH), values, gl_TensorOperandsNonTemporalARM);
         } else {
             uint values[LENGTH];
             for (uint i = 0; i < LENGTH; ++i) values[i] = 101 + i;
-            tensorWriteARM(destination, coords, values);
+            tensorWriteARM(destination, coords, values, gl_TensorOperandsNonTemporalARM);
         }
     }
 )";
@@ -1121,7 +1125,7 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
                 outputStrides.back() = 12;
                 const Shape inputShape{vk::Format::eR32Uint, dimensions, inputStrides};
                 const Shape outputShape{vk::Format::eR32Uint, dimensions, outputStrides};
-                const Shape resultShape{vk::Format::eR32Uint, {length}, {8}};
+                const Shape resultShape{vk::Format::eR32Uint, {2 * int64_t{length}}, {8}};
                 const std::vector<uint32_t> inputValues =
                     rank == 1 ? std::vector<uint32_t>{11, 12, 13} : std::vector<uint32_t>{11, 12, 13, 21, 22, 23};
                 auto input = makeTestTensor(device, inputShape, inputValues);
@@ -1132,7 +1136,7 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
                 SpecializedTensorPipeline pipeline(device, descriptors, shader);
                 const TensorSpecialization specialization{{0, rank}};
                 for (const auto &[start, outer] : std::vector<std::pair<uint32_t, uint32_t>>{
-                         {0, 0}, {1, 0}, {2, 0}, {3, 0}, {0xffffffffu, 0}, {1, 1}, {0, 2}}) {
+                         {0, 0}, {1, 0}, {2, 0}, {3, 0}, {0xfffffffeu, 0}, {0xffffffffu, 0}, {1, 1}, {0, 2}}) {
                     if (rank == 1 && outer != 0) {
                         continue;
                     }
@@ -1140,13 +1144,15 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
                     std::memset(output->data(), 0xa5, output->size());
                     std::memset(results->data(), 0xa5, results->size());
                     pipeline.dispatch(descriptors, specialized ? &specialization : nullptr, {start, outer});
-                    std::vector<uint32_t> expectedRead(length, 0);
+                    std::vector<uint32_t> expectedRead(2 * size_t{length}, 0);
+                    std::fill(expectedRead.begin() + length, expectedRead.end(), 37);
                     std::vector<uint32_t> expectedWrite(inputValues.size(), 0xa5a5a5a5);
                     for (uint32_t i = 0; i < length; ++i) {
                         const uint64_t x = uint64_t(start) + i;
                         if (outer < 2 && x < 3) {
                             const auto index = (uint64_t(outer) * 3) + x;
                             expectedRead[i] = inputValues[index];
+                            expectedRead[length + i] = inputValues[index];
                             expectedWrite[index] = 101 + i;
                         }
                     }
@@ -1157,6 +1163,110 @@ layout(push_constant) uniform Parameters { uint start; uint outer; } params;
             }
         }
     }
+}
+
+TEST_F(TensorLoweringForVulkan, DirectMaximumArrayAccess) {
+    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+    ensureDevice();
+    const auto properties = (&(*device->getPhysicalDevice()))
+                                .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceTensorPropertiesARM>();
+    const auto length = properties.get<vk::PhysicalDeviceTensorPropertiesARM>().maxTensorShaderAccessArrayLength;
+    ASSERT_EQ(length, 255u);
+    TensorShaderSource source;
+    source.tensors = {{"source", "uint", "1", 0, 0}, {"results", "uint", "1", 0, 1}};
+    source.declarations = "const uint LENGTH = " + std::to_string(length) + ";";
+    source.body = R"(
+    uint values[LENGTH];
+    tensorReadARM(source, uint[](1), values,
+                  gl_TensorOperandsNonTemporalARM | gl_TensorOperandsOutOfBoundsValueARM, 37u);
+    tensorWriteARM(results, uint[](0), values, gl_TensorOperandsNonTemporalARM);
+)";
+    const Shape inputShape{vk::Format::eR32Uint, {length}, {4}};
+    const Shape outputShape{vk::Format::eR32Uint, {length - 1}, {4}};
+    std::vector<uint32_t> values(length);
+    std::iota(values.begin(), values.end(), 100u);
+    auto input = makeTestTensor(device, inputShape, values);
+    auto output = makeTestTensor(device, outputShape);
+    const SpecializedTensorPipeline::DescriptorMap descriptors{{{0, {input}}, {1, {output}}}};
+    SpecializedTensorPipeline pipeline(device, descriptors, compileTensorShader(source));
+    // The last read lane is outside the input. First retain it in a full-size
+    // output, then reuse the pipeline with a shorter output to exercise a write tail.
+    auto fullOutput = makeTestTensor(device, inputShape);
+    pipeline.dispatch({{{0, {input}}, {1, {fullOutput}}}});
+    std::vector<uint32_t> expected(values.begin() + 1, values.end());
+    expected.push_back(37u);
+    expectTensorValues(*fullOutput, inputShape, expected);
+    pipeline.dispatch(descriptors);
+    expected.pop_back();
+    expectTensorValues(*output, outputShape, expected);
+    expectTensorValues(*input, inputShape, values);
+}
+
+TEST_F(TensorLoweringForVulkan, DirectExplicitBoundsValuesAcrossTypes) {
+    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+    ensureDevice();
+    const auto run = [&](const std::string &elementType, vk::Format format, const auto &inputValues,
+                         auto firstBoundsValue, auto secondBoundsValue) {
+        using T = typename std::decay_t<decltype(inputValues)>::value_type;
+        SCOPED_TRACE(elementType);
+        TensorShaderSource source;
+        source.tensors = {{"source", elementType, "2", 0, 0}, {"results", elementType, "1", 0, 1}};
+        source.declarations = "#define ELEMENT " + elementType + "\n#define FIRST ELEMENT(" +
+                              std::to_string(firstBoundsValue) + ")" + "\n#define SECOND ELEMENT(" +
+                              std::to_string(secondBoundsValue) + ")\n" +
+                              "layout(push_constant) uniform Parameters { uint outer; uint start; } params;";
+        source.body = R"(
+    ELEMENT values[3];
+    tensorReadARM(source, uint[](params.outer, params.start), values,
+                  gl_TensorOperandsOutOfBoundsValueARM, FIRST);
+    tensorWriteARM(results, uint[](0), values);
+    tensorReadARM(source, uint[](params.outer, params.start), values,
+                  gl_TensorOperandsOutOfBoundsValueARM, SECOND);
+    tensorWriteARM(results, uint[](3), values, gl_TensorOperandsNonTemporalARM);
+    ELEMENT scalar;
+    tensorReadARM(source, uint[](params.outer, params.start), scalar,
+                  gl_TensorOperandsNonTemporalARM | gl_TensorOperandsOutOfBoundsValueARM, FIRST);
+    tensorWriteARM(results, uint[](6), scalar);
+    tensorReadARM(source, uint[](params.outer, params.start), scalar,
+                  gl_TensorOperandsNonTemporalARM | gl_TensorOperandsOutOfBoundsValueARM, SECOND);
+    tensorWriteARM(results, uint[](7), scalar, gl_TensorOperandsNonTemporalARM);
+)";
+        const auto shader = compileTensorShader(source);
+        const utilities::Shape inputShape{format, {2, 3}, {48, 8}};
+        const utilities::Shape resultShape{format, {8}, {8}};
+        const auto input = makeTestTensor(device, inputShape, inputValues);
+        const auto results = makeTestTensor(device, resultShape, std::vector<T>(8));
+        const SpecializedTensorPipeline::DescriptorMap descriptors{{{0, {input}}, {1, {results}}}};
+        SpecializedTensorPipeline pipeline(device, descriptors, shader);
+        for (const auto &[outer, start] : std::vector<std::pair<uint32_t, uint32_t>>{
+                 {0, 0}, {0, 1}, {1, 2}, {0, 3}, {2, 0}, {0, 0xffffffffu}, {0xffffffffu, 0}}) {
+            SCOPED_TRACE(std::to_string(outer) + "," + std::to_string(start));
+            std::memset(results->data(), 0xa5, results->size());
+            pipeline.dispatch(descriptors, nullptr, {outer, start});
+            std::vector<T> expected(8);
+            for (uint32_t lane = 0; lane < 3; ++lane) {
+                const uint64_t x = uint64_t(start) + lane;
+                const bool valid = outer < 2 && x < 3;
+                T value{};
+                if (valid) {
+                    value = inputValues[(uint64_t{outer} * 3) + x];
+                    if (elementType == "bool") {
+                        value = T(value != 0);
+                    }
+                }
+                expected[lane] = valid ? value : firstBoundsValue;
+                expected[3 + lane] = valid ? value : secondBoundsValue;
+            }
+            expected[6] = expected[0];
+            expected[7] = expected[3];
+            expectTensorValues(*results, resultShape, expected);
+        }
+        expectTensorValues(*input, inputShape, inputValues);
+    };
+    run("uint", vk::Format::eR32Uint, std::vector<uint32_t>{11, 12, 13, 21, 22, 23}, 37u, 99u);
+    run("int", vk::Format::eR32Sint, std::vector<int32_t>{-11, 12, -13, 21, -22, 23}, -17, -29);
+    run("float", vk::Format::eR32Sfloat, std::vector<float>{-1.25f, 2.5f, 3.75f, 4.5f, -5.25f, 6.0f}, -2.5f, 19.75f);
+    run("bool", vk::Format::eR8Uint, std::vector<uint8_t>{0, 1, 255, 0, 128, 1}, uint8_t{1}, uint8_t{0});
 }
 
 TEST_F(TensorLoweringForVulkan, DirectMatmulArrayLhsScalarRhsAndTail) {

@@ -835,6 +835,110 @@ OpFunctionEnd
     }
 }
 
+TEST(TensorSpirvLowering, LowersExplicitBoundsValuesAndMemoryHints) {
+    for (const bool specialized : {false, true}) {
+        const auto input = tensorShader(R"(
+%a = OpTensorReadARM %uint %loaded %coords
+%b = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %one
+%c = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %rank
+%d = OpTensorReadARM %uint %loaded %coords NontemporalARM
+%e = OpTensorReadARM %uint %loaded %coords NontemporalARM|OutOfBoundsValueARM %one
+OpTensorWriteARM %loaded %coords %a
+OpTensorWriteARM %loaded %coords %b NontemporalARM
+)",
+                                        2, specialized);
+        auto spirv = input;
+        ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+        EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));
+        std::string disassembly;
+        ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Disassemble(spirv, &disassembly));
+        size_t functions = 0;
+        size_t loads = 0;
+        size_t stores = 0;
+        for (size_t start = 0; start < disassembly.size();) {
+            const auto end = disassembly.find('\n', start);
+            const auto line = disassembly.substr(start, end == std::string::npos ? end : end - start);
+            functions += line.find(" = OpFunction ") != std::string::npos;
+            if (line.find("Nontemporal") != std::string::npos) {
+                loads += line.find("OpLoad ") != std::string::npos;
+                stores += line.find("OpStore ") != std::string::npos;
+            }
+            if (end == std::string::npos) {
+                break;
+            }
+            start = end + 1;
+        }
+        // Different bounds values share a helper; memory hints distinguish helpers.
+        EXPECT_EQ(functions, 5u);
+        EXPECT_EQ(loads, 1u);
+        EXPECT_EQ(stores, 1u);
+        if (specialized) {
+            expectSpecialized(spirv, {{9, {6}}});
+        }
+    }
+}
+
+TEST(TensorSpirvLowering, SupportsArrayAccessLimit) {
+    for (const uint32_t length : {3u, 255u, 256u}) {
+        SCOPED_TRACE(length);
+        const auto input = utils::glslToSpirv(R"(
+#version 460
+#extension GL_ARM_tensors : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform tensorARM<uint, 2> data;
+)" + std::string("void main() { uint values[") +
+                                              std::to_string(length) + R"(];
+    tensorReadARM(data, uint[](0, 0), values,
+                  gl_TensorOperandsNonTemporalARM | gl_TensorOperandsOutOfBoundsValueARM, 37u);
+    tensorWriteARM(data, uint[](0, 0), values, gl_TensorOperandsNonTemporalARM);
+}
+)");
+        auto spirv = input;
+        if (length <= 255) {
+            ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+        } else {
+            bool loweredTensorCompute = true;
+            std::string diagnostic;
+            EXPECT_FALSE(lowerTensorSpirv(spirv, loweredTensorCompute, captureDiagnostic(diagnostic)));
+            EXPECT_FALSE(loweredTensorCompute);
+            EXPECT_TRUE(spirv.empty());
+            EXPECT_NE(diagnostic.find("array length"), std::string::npos);
+        }
+    }
+}
+
+TEST(TensorSpirvLowering, RejectsInvalidBoundsValues) {
+    const auto input = tensorShader(R"(
+%runtime = OpIAdd %uint %one %one
+%value = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %one
+)");
+    for (const bool wrongType : {false, true}) {
+        auto module = input;
+        uint32_t runtimeValue = 0;
+        for (size_t offset = 5; offset < module.size();) {
+            const auto count = module[offset] >> 16;
+            ASSERT_GT(count, 0u);
+            ASSERT_LE(count, module.size() - offset);
+            const auto opcode = static_cast<spv::Op>(module[offset] & 0xffff);
+            if (opcode == spv::Op::OpIAdd) {
+                runtimeValue = module[offset + 2];
+            } else if (opcode == spv::Op::OpTensorReadARM) {
+                ASSERT_NE(runtimeValue, 0u);
+                // Substitute either a coordinate array or a nonconstant scalar.
+                module[offset + 6] = wrongType ? module[offset + 4] : runtimeValue;
+            }
+            offset += count;
+        }
+        bool loweredTensorCompute = true;
+        std::string diagnostic;
+        EXPECT_FALSE(lowerTensorSpirv(module, loweredTensorCompute, captureDiagnostic(diagnostic)));
+        EXPECT_FALSE(loweredTensorCompute);
+        EXPECT_TRUE(module.empty());
+        // Debug validation can diagnose malformed input before the lowering's own checks.
+        EXPECT_FALSE(diagnostic.empty());
+    }
+}
+
 TEST(TensorSpirvLowering, RejectsMalformedRankOperands) {
     const auto valid = tensorShader();
     size_t tensorOffset = 0;
@@ -993,8 +1097,12 @@ TEST(TensorLoweringMode, OneUsesDirectLowering) {
     EXPECT_EQ(spirv, supported.getNewSpirv());
     const TensorProcessor processor(
         tensorShader("%value = OpTensorReadARM %uint %loaded %coords OutOfBoundsValueARM %one"));
-    EXPECT_FALSE(processor.isValidShader());
-    EXPECT_TRUE(processor.getNewSpirv().empty());
+    ASSERT_TRUE(processor.isValidShader());
+    auto processed = processor.getNewSpirv();
+    loweredTensorCompute = true;
+    EXPECT_TRUE(lowerTensorSpirv(processed, loweredTensorCompute, {}));
+    EXPECT_FALSE(loweredTensorCompute);
+    EXPECT_EQ(processed, processor.getNewSpirv());
 }
 
 } // namespace
