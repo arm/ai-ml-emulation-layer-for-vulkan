@@ -55,6 +55,10 @@
 
 ### Build, Packaging & Dependencies
 
+- Prefer dependency Vulkan® headers over installed headers on AppleClang so
+  draft tensor support is compiled into Darwin builds. Follow the existing
+  SPIR-V™ Tools pattern for include ordering while retaining system-header
+  warning suppression, including when a dependency already created the target.
 - **Breaking build change.** Source builds now require CMake 3.31 or later
   and Ninja 1.11 or later. Standalone documentation builds also require
   CMake 3.31 or later.
