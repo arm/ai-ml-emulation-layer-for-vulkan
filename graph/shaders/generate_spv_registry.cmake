@@ -9,7 +9,8 @@ foreach(i RANGE 3 ${COUNT})
 endforeach()
 
 # Parse command line arguments
-cmake_parse_arguments(ARGS "" "OUTPUT_FILE" "INPUT_FILES" ${ARGV})
+cmake_parse_arguments(ARGS "" "OUTPUT_FILE;INPUT_LIST_FILE" "" ${ARGV})
+file(STRINGS "${ARGS_INPUT_LIST_FILE}" ARGS_INPUT_FILES)
 
 set(DECLARATIONS "")
 set(ENTRIES "")
