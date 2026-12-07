@@ -34,5 +34,5 @@ void main() {
         inputIndex[axis + 1u] = nearest_index(outputIndex[axis + 1u], pushConstants.scale[2u * axis],
             pushConstants.scale[2u * axis + 1u], pushConstants.offset[axis], int(inputMx.values.dimensions[axis + 1u]));
     }
-    copy_mxfp8(inputMx, outputMx, inputIndex, 4u, outputIndex, 4u);
+    copy_mxfp(inputMx, outputMx, inputIndex, 4u, outputIndex, 4u);
 }

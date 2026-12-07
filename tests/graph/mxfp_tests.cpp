@@ -98,6 +98,10 @@ class MxShaders : public testing::Test {
             }
             return *reinterpret_cast<T *>(static_cast<uint8_t *>(mapped[plane]) + offset);
         }
+
+        uint8_t *valueBlock(size_t block) const {
+            return &element<uint8_t>(0, block * 32 / utils::getFormatStorageBlock(format).elementCount);
+        }
     };
 
     void SetUp() override { setUpDevice(false); }
@@ -593,14 +597,16 @@ TEST_F(MxShaders, MxInt8SignedDecodeAndPlaneCopy) {
 }
 
 TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
-    for (const auto format : {e4m3, mxint8}) {
-        SCOPED_TRACE(format);
-        auto &input = tensor(format, {4, 32}, true, 32);
-        auto &output = tensor(format, {1, 2, 64}, true, 64);
-        constexpr size_t valueCount = 4 * 32;
-        constexpr std::array<uint8_t, 4> scales{120, 126, 128, 134};
-        for (size_t i = 0; i < valueCount; ++i) {
-            input.element<uint8_t>(0, i) = static_cast<uint8_t>(i + 1);
+    for (const auto format : {e4m3, e5m2, mxint8, fp4, fp6e2, fp6e3}) {
+        SCOPED_TRACE(floatFormats.at(format).spirvType);
+        const auto storage = utils::getFormatStorageBlock(format);
+        const size_t blockBytes = 32 / storage.elementCount * storage.byteSize;
+        auto &input = tensor(format, {8, 32}, true, blockBytes);
+        auto &output = tensor(format, {2, 2, 64}, true, 2 * blockBytes);
+        constexpr std::array<uint8_t, 8> scales{120, 126, 128, 134, 0, 255, 127, 129};
+        const size_t valueBytes = scales.size() * blockBytes;
+        for (size_t i = 0; i < valueBytes; ++i) {
+            input.valueBlock(i / blockBytes)[i % blockBytes] = static_cast<uint8_t>(i + 1);
         }
         for (size_t i = 0; i < scales.size(); ++i) {
             input.element<uint8_t>(1, i) = scales[i];
@@ -612,6 +618,8 @@ OpCapability Shader
 OpCapability GraphARM
 OpCapability TensorsARM
 OpCapability TensorsBlockScaledARM
+OpCapability Float4EXT
+OpCapability Float6EXT
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
 OpCapability MXInt8EXT
@@ -632,9 +640,13 @@ OpDecorate %output_var Binding 1
 %u1 = OpConstant %u32 1
 %u2 = OpConstant %u32 2
 %u3 = OpConstant %u32 3
-%u4 = OpConstant %u32 4
+%u8 = OpConstant %u32 8
 %u32val = OpConstant %u32 32
 %u64val = OpConstant %u32 64
+%fp4 = OpTypeFloat 4 Float4E2M1EXT
+%fp6e2 = OpTypeFloat 6 Float6E2M3EXT
+%fp6e3 = OpTypeFloat 6 Float6E3M2EXT
+%e5 = OpTypeFloat 8 Float8E5M2EXT
 %e4 = OpTypeFloat 8 Float8E4M3EXT
 %i8 = OpTypeFloat 8 MXInt8EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
@@ -644,13 +656,13 @@ OpDecorate %output_var Binding 1
 %block = OpConstantComposite %array1 %u32val
 %mx_value = OpTypeTensorScaledBlockARM )" +
                                    std::string(floatFormats.at(format).spirvType) + R"( %e8 %block
-%input_shape = OpConstantComposite %array2 %u4 %u32val
-%output_shape = OpConstantComposite %array3 %u1 %u2 %u64val
+%input_shape = OpConstantComposite %array2 %u8 %u32val
+%output_shape = OpConstantComposite %array3 %u2 %u2 %u64val
 %shape_shape = OpConstantComposite %array1 %u3
 %input_type = OpTypeTensorARM %mx_value %u2 %input_shape
 %output_type = OpTypeTensorARM %mx_value %u3 %output_shape
 %shape_type = OpTypeTensorARM %u32 %u1 %shape_shape
-%shape = OpConstantComposite %shape_type %u1 %u2 %u64val
+%shape = OpConstantComposite %shape_type %u2 %u2 %u64val
 %input_ptr = OpTypePointer UniformConstant %input_type
 %output_ptr = OpTypePointer UniformConstant %output_type
 %input_var = OpVariable %input_ptr UniformConstant
@@ -665,8 +677,9 @@ OpGraphEndARM
 )";
         ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
 
-        for (size_t i = 0; i < valueCount; ++i) {
-            EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i + 1)) << "value index " << i;
+        for (size_t i = 0; i < valueBytes; ++i) {
+            EXPECT_EQ(output.valueBlock(i / blockBytes)[i % blockBytes], static_cast<uint8_t>(i + 1))
+                << "value byte " << i;
         }
         for (size_t i = 0; i < scales.size(); ++i) {
             EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
@@ -679,113 +692,6 @@ OpGraphEndARM
         runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "require TOSA.1x.1");
         operands.clear();
     }
-}
-
-TEST_F(MxGraphs, ResizeCopiesNearestValuesAndScales) {
-    constexpr size_t inputHeight = 2;
-    constexpr size_t inputWidth = 3;
-    constexpr size_t channels = 64;
-    constexpr size_t blocksPerPixel = channels / 32;
-    constexpr uint8_t firstScale = 120;
-    // Scale {2, 1, 3, 2}, offset {-1, 1} and border {1, 1} exercise ties and edge clamping.
-    constexpr std::array<size_t, 5> sourceRows{0, 0, 1, 1, 1};
-    constexpr std::array<size_t, 4> sourceColumns{0, 1, 2, 2};
-    auto &input = tensor(e4m3, {1, inputHeight, inputWidth, channels}, true, 32);
-    auto &output = tensor(e4m3, {1, sourceRows.size(), sourceColumns.size(), channels}, true, 64);
-    for (size_t i = 0; i < inputHeight * inputWidth * channels; ++i) {
-        input.element<uint8_t>(0, i) = static_cast<uint8_t>(1 + i % (firstScale - 1));
-    }
-    for (size_t i = 0; i < inputHeight * inputWidth * blocksPerPixel; ++i) {
-        input.element<uint8_t>(1, i) = static_cast<uint8_t>(firstScale + i);
-    }
-
-    const std::array bindings{&input, &output};
-    const std::string source = R"(
-OpCapability Shader
-OpCapability GraphARM
-OpCapability TensorsARM
-OpCapability TensorsBlockScaledARM
-OpCapability Float8EXT
-OpCapability Float8UnsignedE8M0EXT
-OpExtension "SPV_ARM_graph"
-OpExtension "SPV_ARM_tensors"
-OpExtension "SPV_ARM_tensors_block_scaled"
-OpExtension "SPV_EXT_float8"
-OpExtension "SPV_EXT_ocp_microscaling_types"
-%tosa = OpExtInstImport "TOSA.1x.1"
-OpMemoryModel Logical GLSL450
-OpDecorate %input_var DescriptorSet 0
-OpDecorate %input_var Binding 0
-OpDecorate %output_var DescriptorSet 0
-OpDecorate %output_var Binding 1
-%u32 = OpTypeInt 32 0
-%i32 = OpTypeInt 32 1
-%u0 = OpConstant %u32 0
-%u1 = OpConstant %u32 1
-%u2 = OpConstant %u32 2
-%u3 = OpConstant %u32 3
-%u4 = OpConstant %u32 4
-%u5 = OpConstant %u32 5
-%u32val = OpConstant %u32 32
-%u64val = OpConstant %u32 64
-%i_minus1 = OpConstant %i32 -1
-%i1 = OpConstant %i32 1
-%i2 = OpConstant %i32 2
-%i3 = OpConstant %i32 3
-%e4 = OpTypeFloat 8 Float8E4M3EXT
-%e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
-%array1 = OpTypeArray %u32 %u1
-%array4 = OpTypeArray %u32 %u4
-%block = OpConstantComposite %array1 %u32val
-%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
-%input_shape = OpConstantComposite %array4 %u1 %u2 %u3 %u64val
-%output_shape = OpConstantComposite %array4 %u1 %u5 %u4 %u64val
-%scale_shape = OpConstantComposite %array1 %u4
-%offset_shape = OpConstantComposite %array1 %u2
-%input_type = OpTypeTensorARM %mx_e4 %u4 %input_shape
-%output_type = OpTypeTensorARM %mx_e4 %u4 %output_shape
-%scale_type = OpTypeTensorARM %i32 %u1 %scale_shape
-%offset_type = OpTypeTensorARM %i32 %u1 %offset_shape
-%scale = OpConstantComposite %scale_type %i2 %i1 %i3 %i2
-%offset = OpConstantComposite %offset_type %i_minus1 %i1
-%border = OpConstantComposite %offset_type %i1 %i1
-%input_ptr = OpTypePointer UniformConstant %input_type
-%output_ptr = OpTypePointer UniformConstant %output_type
-%input_var = OpVariable %input_ptr UniformConstant
-%output_var = OpVariable %output_ptr UniformConstant
-%graph_type = OpTypeGraphARM 1 %input_type %output_type
-OpGraphEntryPointARM %graph "main" %input_var %output_var
-%graph = OpGraphARM %graph_type
-%input = OpGraphInputARM %input_type %u0
-%result = OpExtInst %output_type %tosa RESIZE %u1 %input %scale %offset %border
-OpGraphSetOutputARM %result %u0
-OpGraphEndARM
-)";
-    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
-
-    for (size_t y = 0; y < sourceRows.size(); ++y) {
-        for (size_t x = 0; x < sourceColumns.size(); ++x) {
-            SCOPED_TRACE(testing::Message() << "output pixel (" << y << ", " << x << ")");
-            const auto inputPixel = sourceRows[y] * inputWidth + sourceColumns[x];
-            const auto outputPixel = y * sourceColumns.size() + x;
-            for (size_t c = 0; c < channels; ++c) {
-                EXPECT_EQ(output.element<uint8_t>(0, outputPixel * channels + c),
-                          input.element<uint8_t>(0, inputPixel * channels + c))
-                    << "channel " << c;
-            }
-            for (size_t block = 0; block < blocksPerPixel; ++block) {
-                EXPECT_EQ(output.element<uint8_t>(1, outputPixel * blocksPerPixel + block),
-                          input.element<uint8_t>(1, inputPixel * blocksPerPixel + block))
-                    << "scale block " << block;
-            }
-        }
-    }
-
-    auto malformed = source;
-    const auto at = malformed.find("RESIZE %u1");
-    ASSERT_NE(at, std::string::npos);
-    malformed.replace(at, std::strlen("RESIZE %u1"), "RESIZE %u2");
-    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "MXFP8 RESIZE requires nearest mode");
 }
 
 TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
@@ -1063,6 +969,8 @@ OpCapability Shader
 OpCapability GraphARM
 OpCapability TensorsARM
 OpCapability TensorsBlockScaledARM
+OpCapability Float4EXT
+OpCapability Float6EXT
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
 OpCapability MXInt8EXT
@@ -1085,6 +993,9 @@ OpName %mx_value "scaled element"
 %u2 = OpConstant %u32 2
 %u4 = OpConstant %u32 4
 %u32val = OpConstant %u32 32
+%fp4 = OpTypeFloat 4 Float4E2M1EXT
+%fp6e2 = OpTypeFloat 6 Float6E2M3EXT
+%fp6e3 = OpTypeFloat 6 Float6E3M2EXT
 %e4 = OpTypeFloat 8 Float8E4M3EXT
 %e5 = OpTypeFloat 8 Float8E5M2EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
@@ -1138,18 +1049,18 @@ TEST_P(MxLayoutGraphs, BlockScaledConcat) {
     constexpr size_t headRows = 2;
     constexpr size_t rows = 3;
     constexpr size_t blockSize = 32;
-    auto &head = tensor(format, {headRows, blockSize}, true, 32);
+    const auto storage = utils::getFormatStorageBlock(format);
+    const size_t blockBytes = blockSize / storage.elementCount * storage.byteSize;
+    auto &head = tensor(format, {headRows, blockSize}, true, blockBytes);
     auto &tail = tensor(format, {rows - headRows, blockSize}, true);
     auto &right = tensor(format, {rows, blockSize}, true);
-    auto &output = tensor(format, {rows, 2 * blockSize}, true, 64);
+    auto &output = tensor(format, {rows, 2 * blockSize}, true, 2 * blockBytes);
     uint8_t value = 1;
     uint8_t scale = 120;
     for (const auto *input : {&head, &tail, &right}) {
         const auto inputRows = size_t(input->dimensions[0][0]);
-        for (size_t i = 0; i < inputRows * blockSize; ++i) {
-            input->element<uint8_t>(0, i) = value++;
-        }
         for (size_t i = 0; i < inputRows; ++i) {
+            std::generate_n(input->valueBlock(i), blockBytes, [&] { return value++; });
             input->element<uint8_t>(1, i) = scale++;
         }
     }
@@ -1161,12 +1072,9 @@ TEST_P(MxLayoutGraphs, BlockScaledConcat) {
         SCOPED_TRACE(row);
         const auto &left = row < headRows ? head : tail;
         const auto leftRow = row < headRows ? row : row - headRows;
-        for (size_t column = 0; column < blockSize; ++column) {
-            EXPECT_EQ(output.element<uint8_t>(0, row * 2 * blockSize + column),
-                      left.element<uint8_t>(0, leftRow * blockSize + column))
-                << "left value " << column;
-            EXPECT_EQ(output.element<uint8_t>(0, row * 2 * blockSize + blockSize + column),
-                      right.element<uint8_t>(0, row * blockSize + column))
+        for (size_t column = 0; column < blockBytes; ++column) {
+            EXPECT_EQ(output.valueBlock(2 * row)[column], left.valueBlock(leftRow)[column]) << "left value " << column;
+            EXPECT_EQ(output.valueBlock(2 * row + 1)[column], right.valueBlock(row)[column])
                 << "right value " << column;
         }
         EXPECT_EQ(output.element<uint8_t>(1, row * 2), left.element<uint8_t>(1, leftRow));
@@ -1198,13 +1106,15 @@ TEST_P(MxLayoutGraphs, BlockScaledReshape) {
     const auto format = GetParam();
     constexpr size_t blockSize = 32;
     constexpr size_t blockCount = 8;
-    constexpr size_t valueCount = blockCount * blockSize;
+    const auto storage = utils::getFormatStorageBlock(format);
+    const size_t blockBytes = blockSize / storage.elementCount * storage.byteSize;
+    const size_t valueBytes = blockCount * blockBytes;
     constexpr std::array<uint8_t, blockCount> scales{120, 126, 128, 134, 124, 132, 122, 130};
-    auto &input = tensor(format, {2, 1, 2, 2 * blockSize}, true, 32);
-    auto &output = tensor(format, {blockCount, blockSize}, true, 32);
-    for (size_t i = 0; i < valueCount; ++i) {
-        input.element<uint8_t>(0, i) = static_cast<uint8_t>(i);
-        output.element<uint8_t>(0, i) = static_cast<uint8_t>(valueCount - 1 - i);
+    auto &input = tensor(format, {2, 1, 2, 2 * blockSize}, true, blockBytes);
+    auto &output = tensor(format, {blockCount, blockSize}, true, blockBytes);
+    for (size_t i = 0; i < valueBytes; ++i) {
+        input.valueBlock(i / blockBytes)[i % blockBytes] = static_cast<uint8_t>(i);
+        output.valueBlock(i / blockBytes)[i % blockBytes] = static_cast<uint8_t>(valueBytes - 1 - i);
     }
     for (size_t i = 0; i < scales.size(); ++i) {
         input.element<uint8_t>(1, i) = scales[i];
@@ -1224,12 +1134,85 @@ OpGraphSetOutputARM %result %u0
 OpGraphEndARM
 )";
     ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
-    for (size_t i = 0; i < valueCount; ++i) {
-        EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i)) << "value index " << i;
+    for (size_t i = 0; i < valueBytes; ++i) {
+        EXPECT_EQ(output.valueBlock(i / blockBytes)[i % blockBytes], static_cast<uint8_t>(i)) << "value byte " << i;
     }
     for (size_t i = 0; i < scales.size(); ++i) {
         EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
     }
+}
+
+TEST_P(MxLayoutGraphs, ResizeCopiesNearestValuesAndScales) {
+    const auto format = GetParam();
+    constexpr size_t inputHeight = 2;
+    constexpr size_t inputWidth = 3;
+    constexpr size_t channels = 64;
+    constexpr size_t blocksPerPixel = channels / 32;
+    constexpr uint8_t firstScale = 120;
+    // Scale {2, 1, 3, 2}, offset {-1, 1} and border {1, 1} exercise ties and edge clamping.
+    constexpr std::array<size_t, 5> sourceRows{0, 0, 1, 1, 1};
+    constexpr std::array<size_t, 4> sourceColumns{0, 1, 2, 2};
+    const auto storage = utils::getFormatStorageBlock(format);
+    const size_t blockBytes = 32 / storage.elementCount * storage.byteSize;
+    auto &input = tensor(format, {1, inputHeight, inputWidth, channels}, true, blockBytes);
+    auto &output = tensor(format, {1, sourceRows.size(), sourceColumns.size(), channels}, true, 2 * blockBytes);
+    for (size_t block = 0; block < inputHeight * inputWidth * blocksPerPixel; ++block) {
+        for (size_t byte = 0; byte < blockBytes; ++byte) {
+            input.valueBlock(block)[byte] = static_cast<uint8_t>(1 + block * blockBytes + byte);
+        }
+        input.element<uint8_t>(1, block) = static_cast<uint8_t>(firstScale + block);
+    }
+
+    const std::array bindings{&input, &output};
+    const std::string source = layoutGraphDeclarations(bindings) + R"(
+%i32 = OpTypeInt 32 1
+%i_minus1 = OpConstant %i32 -1
+%i1 = OpConstant %i32 1
+%i2 = OpConstant %i32 2
+%i3 = OpConstant %i32 3
+%scale_shape = OpConstantComposite %array1 %u4
+%offset_shape = OpConstantComposite %array1 %u2
+%scale_type = OpTypeTensorARM %i32 %u1 %scale_shape
+%offset_type = OpTypeTensorARM %i32 %u1 %offset_shape
+%scale = OpConstantComposite %scale_type %i2 %i1 %i3 %i2
+%offset = OpConstantComposite %offset_type %i_minus1 %i1
+%border = OpConstantComposite %offset_type %i1 %i1
+%graph_type = OpTypeGraphARM 1 %type0 %type1
+OpGraphEntryPointARM %graph "main" %var0 %var1
+%graph = OpGraphARM %graph_type
+%input = OpGraphInputARM %type0 %u0
+%result = OpExtInst %type1 %tosa RESIZE %u1 %input %scale %offset %border
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+    if (format == mxint8) {
+        runGraph(bindings, source, VK_ERROR_UNKNOWN, "Block-scaled RESIZE requires FP");
+        return;
+    }
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+
+    for (size_t y = 0; y < sourceRows.size(); ++y) {
+        for (size_t x = 0; x < sourceColumns.size(); ++x) {
+            SCOPED_TRACE(testing::Message() << "output pixel (" << y << ", " << x << ")");
+            const auto inputPixel = sourceRows[y] * inputWidth + sourceColumns[x];
+            const auto outputPixel = y * sourceColumns.size() + x;
+            for (size_t block = 0; block < blocksPerPixel; ++block) {
+                const auto src = inputPixel * blocksPerPixel + block;
+                const auto dst = outputPixel * blocksPerPixel + block;
+                for (size_t byte = 0; byte < blockBytes; ++byte) {
+                    EXPECT_EQ(output.valueBlock(dst)[byte], input.valueBlock(src)[byte])
+                        << "value block " << block << ", byte " << byte;
+                }
+                EXPECT_EQ(output.element<uint8_t>(1, dst), input.element<uint8_t>(1, src)) << "scale block " << block;
+            }
+        }
+    }
+
+    auto malformed = source;
+    const auto at = malformed.find("RESIZE %u1");
+    ASSERT_NE(at, std::string::npos);
+    malformed.replace(at, std::strlen("RESIZE %u1"), "RESIZE %u2");
+    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "RESIZE requires nearest mode");
 }
 
 class Fp8LayoutGraphs : public MxLayoutGraphs {
@@ -1338,6 +1321,11 @@ const auto layoutFormatName = [](const testing::TestParamInfo<VkFormat> &info) {
 };
 INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8), layoutFormatName);
 INSTANTIATE_TEST_SUITE_P(Fp8Formats, Fp8LayoutGraphs, testing::Values(e4m3, e5m2), layoutFormatName);
+
+INSTANTIATE_TEST_SUITE_P(PackedFormats, MxLayoutGraphs, testing::Values(fp4, fp6e2, fp6e3),
+                         [](const testing::TestParamInfo<VkFormat> &info) {
+                             return std::string(floatFormats.at(info.param).spirvType).substr(1);
+                         });
 
 #endif // VMEL_ENABLE_TOSA_1X && defined(VK_ARM_tensors2)
 

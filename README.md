@@ -583,10 +583,10 @@ SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
 The experimental import also supports block-scaled
-`CONCAT` and `RESHAPE` with FP8 or MXINT8 values and E8M0 scales. Nearest
-`RESIZE` supports FP8 E4M3 or E5M2 values with E8M0 scales. Inputs and outputs
-must use the same value format, with complete blocks of 32 values along the
-innermost dimension and matching value/scale planes.
+`CONCAT` and `RESHAPE` with FP4, FP6, FP8 or MXINT8 values and E8M0 scales.
+Nearest `RESIZE` supports FP4, FP6 and FP8 values with E8M0 scales. Inputs
+and outputs must use the same value format, with complete blocks of 32 values
+along the innermost dimension and matching value/scale planes.
 These operations preserve the raw values and their source scales.
 
 - `CONCAT` appends complete value blocks and their scales along the last or an
