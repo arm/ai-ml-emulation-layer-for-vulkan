@@ -364,7 +364,8 @@ OpGraphEndARM
         return source.str();
     }
 
-    void runGraph(const Bindings &bindings, const std::string &source, VkResult expected = VK_SUCCESS,
+    template <size_t N>
+    void runGraph(const std::array<Operand *, N> &bindings, const std::string &source, VkResult expected = VK_SUCCESS,
                   const std::string &diagnostic = {}) {
         const auto &dev = &(*device);
         spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_3);
@@ -378,8 +379,8 @@ OpGraphEndARM
         }
         const vk::raii::ShaderModule module(
             dev, vk::ShaderModuleCreateInfo({}, code.size() * sizeof(uint32_t), code.data()));
-        std::array<vk::DescriptorSetLayoutBinding, 4> layoutBindings;
-        std::array<vk::DataGraphPipelineResourceInfoARM, 4> resources;
+        std::array<vk::DescriptorSetLayoutBinding, N> layoutBindings;
+        std::array<vk::DataGraphPipelineResourceInfoARM, N> resources;
         for (uint32_t i = 0; i < bindings.size(); ++i) {
             layoutBindings[i] = {i, vk::DescriptorType::eTensorARM, 1, vk::ShaderStageFlagBits::eAll};
             const auto &operand = *bindings[i];
@@ -408,7 +409,7 @@ OpGraphEndARM
             return;
         }
         const vk::raii::Pipeline pipeline(dev, handle);
-        const vk::DescriptorPoolSize poolSize{vk::DescriptorType::eTensorARM, 4};
+        const vk::DescriptorPoolSize poolSize{vk::DescriptorType::eTensorARM, uint32_t(bindings.size())};
         const vk::raii::DescriptorPool pool(
             dev, vk::DescriptorPoolCreateInfo(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, 1, poolSize));
         const vk::raii::DescriptorSets sets(dev, vk::DescriptorSetAllocateInfo(*pool, *descriptorLayout));
@@ -514,6 +515,90 @@ TEST_F(MxShaders, ReadsAndCopiesBothPlanes) {
         }
     }
 }
+
+#    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
+TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
+    auto &input = tensor(e4m3, {4, 32}, true, 32);
+    auto &output = tensor(e4m3, {1, 2, 64}, true, 64);
+    constexpr size_t valueCount = 4 * 32;
+    constexpr std::array<uint8_t, 4> scales{120, 126, 128, 134};
+    for (size_t i = 0; i < valueCount; ++i) {
+        input.element<uint8_t>(0, i) = static_cast<uint8_t>(i + 1);
+    }
+    for (size_t i = 0; i < scales.size(); ++i) {
+        input.element<uint8_t>(1, i) = scales[i];
+    }
+
+    const std::array bindings{&input, &output};
+    const std::string source = R"(
+OpCapability Shader
+OpCapability GraphARM
+OpCapability TensorsARM
+OpCapability TensorsBlockScaledARM
+OpCapability Float8EXT
+OpCapability Float8UnsignedE8M0EXT
+OpExtension "SPV_ARM_graph"
+OpExtension "SPV_ARM_tensors"
+OpExtension "SPV_ARM_tensors_block_scaled"
+OpExtension "SPV_EXT_float8"
+OpExtension "SPV_EXT_ocp_microscaling_types"
+%tosa = OpExtInstImport "TOSA.1x.1"
+%legacy = OpExtInstImport "TOSA.001000.1"
+OpMemoryModel Logical GLSL450
+OpDecorate %input_var DescriptorSet 0
+OpDecorate %input_var Binding 0
+OpDecorate %output_var DescriptorSet 0
+OpDecorate %output_var Binding 1
+%u32 = OpTypeInt 32 0
+%u0 = OpConstant %u32 0
+%u1 = OpConstant %u32 1
+%u2 = OpConstant %u32 2
+%u3 = OpConstant %u32 3
+%u4 = OpConstant %u32 4
+%u32val = OpConstant %u32 32
+%u64val = OpConstant %u32 64
+%e4 = OpTypeFloat 8 Float8E4M3EXT
+%e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%array1 = OpTypeArray %u32 %u1
+%array2 = OpTypeArray %u32 %u2
+%array3 = OpTypeArray %u32 %u3
+%block = OpConstantComposite %array1 %u32val
+%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
+%input_shape = OpConstantComposite %array2 %u4 %u32val
+%output_shape = OpConstantComposite %array3 %u1 %u2 %u64val
+%shape_shape = OpConstantComposite %array1 %u3
+%input_type = OpTypeTensorARM %mx_e4 %u2 %input_shape
+%output_type = OpTypeTensorARM %mx_e4 %u3 %output_shape
+%shape_type = OpTypeTensorARM %u32 %u1 %shape_shape
+%shape = OpConstantComposite %shape_type %u1 %u2 %u64val
+%input_ptr = OpTypePointer UniformConstant %input_type
+%output_ptr = OpTypePointer UniformConstant %output_type
+%input_var = OpVariable %input_ptr UniformConstant
+%output_var = OpVariable %output_ptr UniformConstant
+%graph_type = OpTypeGraphARM 1 %input_type %output_type
+OpGraphEntryPointARM %graph "main" %input_var %output_var
+%graph = OpGraphARM %graph_type
+%input = OpGraphInputARM %input_type %u0
+%result = OpExtInst %output_type %tosa RESHAPE %input %shape
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+
+    for (size_t i = 0; i < valueCount; ++i) {
+        EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i + 1)) << "value index " << i;
+    }
+    for (size_t i = 0; i < scales.size(); ++i) {
+        EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
+    }
+
+    auto malformed = source;
+    const auto at = malformed.find("%tosa RESHAPE");
+    ASSERT_NE(at, std::string::npos);
+    malformed.replace(at, std::strlen("%tosa RESHAPE"), "%legacy RESHAPE");
+    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "require TOSA.1x.1");
+}
+#    endif
 
 TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
     constexpr VkFormat fp16 = VK_FORMAT_R16_SFLOAT;

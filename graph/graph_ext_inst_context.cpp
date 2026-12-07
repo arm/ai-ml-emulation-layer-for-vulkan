@@ -208,7 +208,12 @@ void GraphExtInstContext::handleInputsAndOutputs(const Instruction &opGraphEntry
         case spv::Op::OpGraphInputARM:
         case spv::Op::OpGraphConstantARM: {
             const auto inputTensor = getTensor(*instruction);
-            graphPipeline.makeCast(inputTensor, outputTensor, debugName(instruction, "CAST"));
+            if (isBlockScaled(*outputTensor)) {
+                // Use RESHAPE for MXFP passthrough until CAST can copy both value and scale planes.
+                graphPipeline.makeReshape(inputTensor, outputTensor, debugName(instruction, "RESHAPE"));
+            } else {
+                graphPipeline.makeCast(inputTensor, outputTensor, debugName(instruction, "CAST"));
+            }
             break;
         }
         case spv::Op::OpCompositeExtract: {

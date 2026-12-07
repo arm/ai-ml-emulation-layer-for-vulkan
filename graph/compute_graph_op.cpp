@@ -1661,7 +1661,7 @@ Reshape::Reshape(const std::shared_ptr<VULKAN_HPP_NAMESPACE::detail::DispatchLoa
                  const std::shared_ptr<PipelineCache> &_pipelineCache, const std::shared_ptr<TensorDescriptor> &_input,
                  const std::shared_ptr<TensorDescriptor> &_output, const std::string &debugName)
     : ComputePipeline(_loader, _device, createDescriptorMap(_input, _output), {}, _pipelineCache,
-                      createSpirv(_pipelineCache, _output->getFormat()), debugName,
+                      selectSpirv(_pipelineCache, *_input, *_output), debugName,
                       {_input->getRank(), _output->getRank()}) {}
 
 DescriptorMap Reshape::createDescriptorMap(const std::shared_ptr<TensorDescriptor> &input,
@@ -1679,6 +1679,15 @@ SpirvBinary Reshape::createSpirv(const std::shared_ptr<PipelineCache> &_pipeline
     const auto *inOutType = getTosaArithmeticTypeInfo(outputFormat, IntegerInterpretation::Signed);
 
     return _pipelineCache->lookup(shaderName, {inOutType->glslType});
+}
+
+SpirvBinary Reshape::selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                 const TensorDescriptor &output) {
+    if (!input.getBlockScaling() && !output.getBlockScaling()) {
+        return createSpirv(pipelineCache, output.getFormat());
+    }
+    validateMxLayoutPair(input, output);
+    return pipelineCache->lookup("reshape_mxfp", {});
 }
 
 /*******************************************************************************
@@ -2827,6 +2836,9 @@ void GraphPipeline::makeRescale(const std::shared_ptr<TensorDescriptor> &input,
 
 void GraphPipeline::makeReshape(const std::shared_ptr<TensorDescriptor> &input,
                                 const std::shared_ptr<TensorDescriptor> &output, const std::string &debugName) {
+    if (input->getBlockScaling() && input->getShapeSize() != output->getShapeSize()) {
+        throw std::invalid_argument("MXFP8 RESHAPE must preserve the number of values and scales");
+    }
     makePipeline<Reshape>(input, output, debugName);
 }
 

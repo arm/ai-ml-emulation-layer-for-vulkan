@@ -793,16 +793,22 @@ void GraphTosaExtInst::handleReduceMin(const Instruction *opExtInst, const std::
 
 void GraphTosaExtInst::handleReshape(const Instruction *opExtInst, const std::string &debugName) const {
     // OpExtInst <result id> <OpExtInstImport id> RESHAPE input shape
-    assert(opExtInst->NumInOperands() == 4);
+    if (opExtInst->NumInOperands() != 4) {
+        throw std::invalid_argument("RESHAPE requires input and shape operands");
+    }
 
     const auto &resultId = opExtInst->result_id();
     const auto &inputId = opExtInst->GetInOperand(2);
-    const auto &shape = context.getConstVector<uint32_t>(opExtInst->GetInOperand(3));
+    const auto shape = context.getIntegerConstVector<int64_t>(opExtInst->GetInOperand(3), "RESHAPE shape");
+    const auto output = context.getTensor(*opExtInst);
+    if (isBlockScaled(*output) && shape != output->getDimensions()) {
+        throw std::invalid_argument("RESHAPE shape operand does not match output shape");
+    }
 
     graphLog(Severity::Info) << "OpExtInst result=%" << resultId << ',' << debugName << ", input=%" << inputId.AsId()
                              << ", shape=" << shape << std::endl;
 
-    context.pipeline().makeReshape(context.getTensor(inputId), context.getTensor(*opExtInst), debugName);
+    context.pipeline().makeReshape(context.getTensor(inputId), output, debugName);
 }
 
 void GraphTosaExtInst::handleResize(const Instruction *opExtInst, const std::string &debugName) const {
