@@ -7,6 +7,7 @@
 #include "pipeline_cache.hpp"
 #include "vulkan_test_utils.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -31,11 +32,18 @@ constexpr VkFormat mxint8 = VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
 constexpr VkFormat e4m3 = VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM;
 constexpr VkFormat e5m2 = VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
 
+constexpr VkFormat fp4 = VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM;
+constexpr VkFormat fp6e2 = VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM;
+constexpr VkFormat fp6e3 = VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM;
+
 struct FloatFormat {
     const char *spirvType;
     uint32_t oneBits;
 };
 const std::map<VkFormat, FloatFormat> floatFormats{
+    {fp4, {"%fp4", 2}},
+    {fp6e2, {"%fp6e2", 8}},
+    {fp6e3, {"%fp6e3", 12}},
     {e4m3, {"%e4", 0x38}},
     {e5m2, {"%e5", 0x3c}},
     {mxint8, {"%i8", 0x40}},
@@ -81,7 +89,10 @@ class MxShaders : public testing::Test {
         template <typename T> T &element(size_t plane, size_t index) const {
             size_t offset = 0;
             for (size_t axis = dimensions[plane].size(); axis-- > 0;) {
-                const auto dimension = size_t(dimensions[plane][axis]);
+                auto dimension = size_t(dimensions[plane][axis]);
+                if (plane == 0 && axis + 1 == dimensions[plane].size()) {
+                    dimension /= utils::getFormatStorageBlock(format).elementCount;
+                }
                 offset += (index % dimension) * size_t(strides[plane][axis]);
                 index /= dimension;
             }
@@ -152,11 +163,15 @@ class MxShaders : public testing::Test {
         for (size_t plane = 0; plane < operand->dimensions.size(); ++plane) {
             const auto &dimensions = operand->dimensions[plane];
             auto &strides = operand->strides.emplace_back(dimensions.size());
-            strides.back() = plane == 0 ? utils::getFormatStorageBlock(format).byteSize : 1;
+            const auto storage = utils::getFormatStorageBlock(format);
+            strides.back() = plane == 0 ? storage.byteSize : 1;
             for (size_t axis = dimensions.size() - 1; axis > 0; --axis) {
                 strides[axis - 1] = strides[axis] * dimensions[axis];
                 if (axis + 1 == dimensions.size()) {
-                    strides[axis - 1] += rowPadding / (plane == 0 ? 1 : 32);
+                    if (plane == 0) {
+                        strides[axis - 1] /= storage.elementCount;
+                    }
+                    strides[axis - 1] += rowPadding / (plane == 0 ? 1 : 32 * storage.byteSize / storage.elementCount);
                 }
             }
             operand->planes[plane] = {VK_STRUCTURE_TYPE_TENSOR_DESCRIPTION_ARM,
@@ -195,8 +210,18 @@ class MxShaders : public testing::Test {
                   int64_t rowPadding = 0) {
         auto &operand = tensor(format, shape, !scales.empty(), rowPadding);
         const uint32_t bits = floatFormats.at(format).oneBits;
-        for (size_t i = 0; i < utils::getElementCount(shape); ++i) {
-            std::memcpy(&operand.element<uint8_t>(0, i), &bits, utils::getFormatStorageBlock(format).byteSize);
+        const auto storage = utils::getFormatStorageBlock(format);
+        for (size_t i = 0; i < utils::getElementCount(shape) / storage.elementCount; ++i) {
+            auto *bytes = &operand.element<uint8_t>(0, i);
+            if (storage.elementCount == 1) {
+                std::memcpy(bytes, &bits, storage.byteSize);
+            } else {
+                const auto width = storage.byteSize * 8 / storage.elementCount;
+                // Repeat the bit pattern for one across the packed block.
+                for (unsigned bit = 0; bit < storage.byteSize * 8u; ++bit) {
+                    bytes[bit / 8] |= ((bits >> (bit % width)) & 1u) << (bit % 8);
+                }
+            }
         }
         for (size_t i = 0; i < scales.size(); ++i) {
             operand.element<uint8_t>(1, i) = scales[i];
@@ -277,6 +302,8 @@ OpCapability GraphARM
 OpCapability TensorsARM
 OpCapability TensorsBlockScaledARM
 OpCapability Float16
+OpCapability Float4EXT
+OpCapability Float6EXT
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
 OpCapability MXInt8EXT
@@ -310,6 +337,9 @@ OpMemoryModel Logical GLSL450
 %bf16 = OpTypeFloat 16 BFloat16KHR
 %e4 = OpTypeFloat 8 Float8E4M3EXT
 %e5 = OpTypeFloat 8 Float8E5M2EXT
+%fp4 = OpTypeFloat 4 Float4E2M1EXT
+%fp6e2 = OpTypeFloat 6 Float6E2M3EXT
+%fp6e3 = OpTypeFloat 6 Float6E3M2EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
 %i8 = OpTypeFloat 8 MXInt8EXT
 %array1 = OpTypeArray %u32 %u1
@@ -317,6 +347,9 @@ OpMemoryModel Logical GLSL450
 %array4 = OpTypeArray %u32 %u4
 %block = OpConstantComposite %array1 %u32val
 %mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
+%mx_fp4 = OpTypeTensorScaledBlockARM %fp4 %e8 %block
+%mx_fp6e2 = OpTypeTensorScaledBlockARM %fp6e2 %e8 %block
+%mx_fp6e3 = OpTypeTensorScaledBlockARM %fp6e3 %e8 %block
 %mx_e5 = OpTypeTensorScaledBlockARM %e5 %e8 %block
 %mx_i8 = OpTypeTensorScaledBlockARM %i8 %e8 %block
 %one_shape = OpConstantComposite %array1 %u1
@@ -658,7 +691,10 @@ TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
         VkFormat input, weight, output;
         uint32_t accType, scaled;
     };
-    const std::array<Case, 8> cases{{
+    const std::array<Case, 11> cases{{
+        {fp4, fp6e2, fp32, 3, 3},
+        {fp6e2, fp16, fp16, 2, 1},
+        {bf16, fp6e3, bf16, 5, 2},
         {e4m3, fp32, fp32, 3, 1},
         {fp16, e5m2, fp32, 3, 2},
         {e4m3, e5m2, fp32, 3, 3},
@@ -740,6 +776,45 @@ TEST_F(MxGraphs, MxInt8Conv2DLegalRowsAndSignedValues) {
     }
 }
 
+TEST_F(MxGraphs, Conv2DReadsSignedPackedChannelsAcrossBlocks) {
+    struct Case {
+        VkFormat format;
+        std::vector<uint8_t> fourValues;
+        std::array<float, 4> decoded;
+    };
+    const std::array<Case, 3> cases{{
+        {fp4, {0x1a, 0xd7}, {-1, 0.5f, 6, -3}},
+        {fp6e2, {0x68, 0xf0, 0xd5}, {-1, 0.125f, 7.5f, -3.25f}},
+        {fp6e3, {0x6c, 0xf0, 0xd5}, {-1, 0.0625f, 28, -5}},
+    }};
+    const std::array<uint8_t, 4> scales{127, 128, 126, 129};
+    for (const auto &test : cases) {
+        SCOPED_TRACE(test.format);
+        const auto blockBytes = utils::getFormatStorageBlock(test.format).byteSize;
+        auto &input = tensor(test.format, {1, 1, 2, 64}, true, blockBytes);
+        for (size_t block = 0; block < scales.size(); ++block) {
+            input.element<uint8_t>(1, block) = scales[block];
+            auto *bytes = &input.element<uint8_t>(0, block);
+            for (size_t offset = 0; offset < blockBytes; offset += test.fourValues.size()) {
+                std::memcpy(bytes + offset, test.fourValues.data(), test.fourValues.size());
+            }
+        }
+        // Identity weights expose every input channel through one CONV2D dispatch.
+        auto &weight = tensor(VK_FORMAT_R32_SFLOAT, {64, 1, 1, 64});
+        auto &bias = tensor(VK_FORMAT_R32_SFLOAT, {64});
+        auto &output = tensor(VK_FORMAT_R32_SFLOAT, {1, 1, 2, 64});
+        for (size_t channel = 0; channel < 64; ++channel) {
+            weight.element<float>(0, channel * 64 + channel) = 1;
+        }
+        const Bindings bindings{&input, &weight, &bias, &output};
+        ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings)));
+        for (size_t i = 0; i < 128; ++i) {
+            EXPECT_EQ(output.element<float>(0, i), std::ldexp(test.decoded[i % 4], int(scales[i / 32]) - 127)) << i;
+        }
+        operands.clear();
+    }
+}
+
 TEST_F(MxGraphs, Conv2DBfloat16StridedOutput) {
     constexpr auto bf16 = VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM;
     auto &input = ones(e5m2, {1, 1, 2, 32}, {127, 128});
@@ -783,6 +858,27 @@ TEST_F(MxGraphs, Conv2DAccumulatorRounding) {
             EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), test.format),
                       acc == test.reducedAcc ? test.reducedSum : test.fp32SumAtOutputPrecision);
         }
+    }
+}
+
+TEST_F(MxGraphs, Conv2DMultipliesScaledOperandsBeforeFp16Rounding) {
+    constexpr VkFormat fp16 = VK_FORMAT_R16_SFLOAT;
+    for (const auto format : {fp4, fp6e2, fp6e3}) {
+        SCOPED_TRACE(floatFormats.at(format).spirvType);
+        // Each product is 2^16 * 2^-14 = 4. Only the scaled operand exceeds FP16 range.
+        auto &large = ones(format, {1, 1, 1, 32}, {143});
+        auto &small = tensor(fp16, {1, 1, 1, 32});
+        std::fill_n(&small.element<uint16_t>(0, 0), 32, 0x0400u);
+        auto &bias = tensor(fp16, {1});
+        auto &output = tensor(fp16, {1, 1, 1, 1});
+        for (const auto &bindings :
+             {Bindings{&large, &small, &bias, &output}, Bindings{&small, &large, &bias, &output}}) {
+            SCOPED_TRACE(bindings[0] == &large ? "scaled input" : "scaled weight");
+            output.element<uint16_t>(0, 0) = 0;
+            ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, 2)));
+            EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), fp16), 128.0f);
+        }
+        operands.clear();
     }
 }
 

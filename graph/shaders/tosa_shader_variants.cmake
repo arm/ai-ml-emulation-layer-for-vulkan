@@ -234,6 +234,7 @@ endforeach()
 # TOSA 1.1 MX Conv2D precision rows; at least one operand is scaled.
 if(TARGET mlel_generate_shader_conv2d_mxfp.comp)
     set(MX_SCALED_TYPES mx32_e8m0_float8_e4m3_t mx32_e8m0_float8_e5m2_t mx32_e8m0_mxint8_t)
+    list(APPEND MX_SCALED_TYPES mx32_e8m0_float4_e2m1_t mx32_e8m0_float6_e2m3_t mx32_e8m0_float6_e3m2_t)
     foreach(OUTPUT_TYPE IN ITEMS float16_t bfloat16_t float)
         set(MX_FLOAT_TYPES float8_e4m3_t float8_e5m2_t ${OUTPUT_TYPE})
         set(MX_ACC_TYPES ${OUTPUT_TYPE} float)
