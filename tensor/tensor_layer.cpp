@@ -880,8 +880,9 @@ class TensorLayer : public VulkanLayerImpl {
             case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM:
             case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM:
             case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM:
-                pTensorFormatProp->optimalTilingTensorFeatures =
-                    VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+                pTensorFormatProp->optimalTilingTensorFeatures = VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                                                                 VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
+                                                                 VK_FORMAT_FEATURE_2_TENSOR_DATA_GRAPH_BIT_ARM;
                 pTensorFormatProp->linearTilingTensorFeatures = pTensorFormatProp->optimalTilingTensorFeatures;
                 return;
             default:

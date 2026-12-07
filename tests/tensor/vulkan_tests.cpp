@@ -589,20 +589,21 @@ TEST_F(MLEmulationLayerGraphForVulkan, Tensors2QueriesReportCapabilities) {
     dispatch->vkGetPhysicalDeviceFeatures2(*physical, &features);
     EXPECT_FALSE(tensors2.tensorFlexibleStrides);
     EXPECT_TRUE(tensors2.tensorBlockScaled);
-    const VkFormat transferFormats[] = {
+    const VkFormat graphFormats[] = {
         VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM,
         VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM,
         VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM,
         VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM,
         VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM,
     };
-    for (const auto valueFormat : transferFormats) {
-        SCOPED_TRACE(valueFormat);
+    for (const auto planeFormat : graphFormats) {
+        SCOPED_TRACE(planeFormat);
         VkTensorFormatPropertiesARM tensorFormat{VK_STRUCTURE_TYPE_TENSOR_FORMAT_PROPERTIES_ARM, nullptr, 1, 1};
         VkFormatProperties2 format{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &tensorFormat, {}};
-        dispatch->vkGetPhysicalDeviceFormatProperties2(*physical, valueFormat, &format);
-        EXPECT_EQ(tensorFormat.optimalTilingTensorFeatures,
-                  VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT);
+        dispatch->vkGetPhysicalDeviceFormatProperties2(*physical, planeFormat, &format);
+        EXPECT_EQ(tensorFormat.optimalTilingTensorFeatures, VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                                                                VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
+                                                                VK_FORMAT_FEATURE_2_TENSOR_DATA_GRAPH_BIT_ARM);
         EXPECT_EQ(tensorFormat.linearTilingTensorFeatures, tensorFormat.optimalTilingTensorFeatures);
     }
     const float priority = 1.0f;
