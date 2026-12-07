@@ -460,18 +460,12 @@ struct FunctionParameter {
 AccessFunction createAccessFunction(AccessState &state, uint32_t returnType,
                                     std::initializer_list<FunctionParameter> parameters) {
     auto &context = state.context;
-    std::vector<uint32_t> signatureTypes{returnType};
-    Instruction::OperandList signature{idOperand(returnType)};
+    std::vector<uint32_t> signature{returnType};
+    signature.reserve(parameters.size() + 1);
     for (const FunctionParameter &parameter : parameters) {
-        signatureTypes.push_back(parameter.type);
-        signature.push_back(idOperand(parameter.type));
+        signature.push_back(parameter.type);
     }
-    auto [typeIt, inserted] = state.functionTypes.emplace(signatureTypes, 0);
-    if (inserted) {
-        typeIt->second = context.TakeNextId();
-        context.AddType(makeInstruction(context, spv::Op::OpTypeFunction, 0, typeIt->second, signature));
-    }
-    const auto functionType = typeIt->second;
+    const auto functionType = state.getOrCreateFunctionType(signature);
     const auto functionId = context.TakeNextId();
     AccessFunction helper;
     helper.function = std::make_unique<spvtools::opt::Function>(
@@ -503,6 +497,19 @@ uint32_t finishAccessFunction(IRContext &context, AccessFunction helper) {
 } // namespace
 
 AccessState::AccessState(IRContext &ir) : context(ir) {
+    // Include existing declarations so transformed user functions and generated
+    // access helpers share function types without merging distinct aggregate IDs.
+    for (auto &inst : context.types_values()) {
+        if (inst.opcode() != spv::Op::OpTypeFunction) {
+            continue;
+        }
+        std::vector<uint32_t> signature;
+        signature.reserve(inst.NumInOperands());
+        for (uint32_t i = 0; i < inst.NumInOperands(); ++i) {
+            signature.push_back(inst.GetSingleWordInOperand(i));
+        }
+        functionTypes.emplace(std::move(signature), inst.result_id());
+    }
     auto *types = context.get_type_mgr();
     const auto *wideType = types->GetIntType(64, false);
     uint64Type = types->GetTypeInstruction(wideType);
@@ -528,6 +535,20 @@ AccessState::AccessState(IRContext &ir) : context(ir) {
     }
     auto *memoryModel = context.module()->GetMemoryModel();
     memoryModel->SetInOperand(0, {static_cast<uint32_t>(spv::AddressingModel::PhysicalStorageBuffer64)});
+}
+
+uint32_t AccessState::getOrCreateFunctionType(const std::vector<uint32_t> &signature) {
+    auto [it, inserted] = functionTypes.emplace(signature, 0);
+    if (inserted) {
+        Instruction::OperandList operands;
+        operands.reserve(signature.size());
+        for (const auto type : signature) {
+            operands.push_back(idOperand(type));
+        }
+        it->second = context.TakeNextId();
+        context.AddType(makeInstruction(context, spv::Op::OpTypeFunction, 0, it->second, operands));
+    }
+    return it->second;
 }
 
 // T is the shader element type; LENGTH is the literal access element count.

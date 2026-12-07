@@ -400,6 +400,232 @@ void main() {
     EXPECT_NE(diagnostic.find("non-uniform"), std::string::npos);
 }
 
+class TensorSpirvLoweringFunctionArguments : public testing::TestWithParam<std::string> {};
+
+TEST_P(TensorSpirvLoweringFunctionArguments, PreservesRankSpecializationAndNestedCalls) {
+    const auto &element = GetParam();
+    const std::string shader = R"(
+#version 460
+#extension GL_ARM_tensors : require
+#extension GL_EXT_shader_explicit_arithmetic_types : require
+layout(local_size_x = 1) in;
+layout(constant_id = 9) const uint RANK = 2;
+)" + std::string("#define ELEMENT ") +
+                               element + R"(
+layout(set = 0, binding = 0) uniform tensorARM<ELEMENT, RANK> sources[2];
+layout(set = 0, binding = 1) uniform tensorARM<ELEMENT, RANK> destinations[2];
+uint width(readonly tensorARM<ELEMENT, RANK> data) {
+    return tensorSizeARM(data, 0);
+}
+ELEMENT readLast(readonly tensorARM<ELEMENT, RANK> data) {
+    uint coords[RANK];
+    for (uint i = 0; i < RANK; ++i) { coords[i] = 0; }
+    coords[0] = width(data) - 1;
+    ELEMENT value;
+    tensorReadARM(data, coords, value);
+    return value;
+}
+void copy(readonly tensorARM<ELEMENT, RANK> source, writeonly tensorARM<ELEMENT, RANK> destination) {
+    uint coords[RANK];
+    for (uint i = 0; i < RANK; ++i) { coords[i] = 0; }
+    tensorWriteARM(destination, coords, readLast(source));
+    ELEMENT values[3];
+    tensorReadARM(source, coords, values);
+    tensorWriteARM(destination, coords, values);
+}
+void forward(readonly tensorARM<ELEMENT, RANK> source, writeonly tensorARM<ELEMENT, RANK> destination) {
+    copy(source, destination);
+}
+void main() {
+    forward(sources[0], destinations[1]);
+    forward(sources[1], destinations[0]);
+}
+)";
+    const auto input = utils::glslToSpirv(shader);
+    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(input));
+    auto spirv = input;
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+    EXPECT_EQ(specializationInstructions(spirv), specializationInstructions(input));
+    for (const uint32_t rank : {1u, 2u, 6u}) {
+        ASSERT_NO_FATAL_FAILURE(expectSpecialized(spirv, {{9, {rank}}}));
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(ElementTypes, TensorSpirvLoweringFunctionArguments,
+                         testing::Values("uint", "int8_t", "float", "bool"),
+                         [](const auto &info) { return info.param; });
+
+TEST(TensorSpirvLowering, LowersTensorValueParametersAndMergesMatchingFunctionTypes) {
+    // Direct SPIR-V can pass a loaded tensor value, whereas GLSL passes a
+    // UniformConstant pointer. Both forms become the same metadata value.
+    auto spirv = assemble(R"(
+OpCapability Shader
+OpCapability TensorsARM
+OpExtension "SPV_ARM_tensors"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %first %second
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %first DescriptorSet 0
+OpDecorate %first Binding 0
+OpDecorate %second DescriptorSet 0
+OpDecorate %second Binding 1
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%zero = OpConstant %uint 0
+%one = OpConstant %uint 1
+%two = OpConstant %uint 2
+%tensor1 = OpTypeTensorARM %uint %one
+%tensor2 = OpTypeTensorARM %uint %two
+%pointer1 = OpTypePointer UniformConstant %tensor1
+%pointer2 = OpTypePointer UniformConstant %tensor2
+%first = OpVariable %pointer1 UniformConstant
+%second = OpVariable %pointer2 UniformConstant
+%coordsType1 = OpTypeArray %uint %one
+%coordsType2 = OpTypeArray %uint %two
+%coords1 = OpConstantNull %coordsType1
+%coords2 = OpConstantNull %coordsType2
+%entryType = OpTypeFunction %void
+%helperType1 = OpTypeFunction %uint %tensor1 %tensor1
+%helperType2 = OpTypeFunction %uint %tensor2 %tensor2
+%main = OpFunction %void None %entryType
+%entry = OpLabel
+%loaded1 = OpLoad %tensor1 %first
+%loaded2 = OpLoad %tensor2 %second
+%result1 = OpFunctionCall %uint %forward %loaded1 %loaded1
+%result2 = OpFunctionCall %uint %copy2 %loaded2 %loaded2
+OpReturn
+OpFunctionEnd
+%forward = OpFunction %uint None %helperType1
+%input = OpFunctionParameter %tensor1
+%output = OpFunctionParameter %tensor1
+%forwardEntry = OpLabel
+%forwarded = OpFunctionCall %uint %copy1 %input %output
+OpReturnValue %forwarded
+OpFunctionEnd
+%copy1 = OpFunction %uint None %helperType1
+%source1 = OpFunctionParameter %tensor1
+%destination1 = OpFunctionParameter %tensor1
+%body1 = OpLabel
+%value1 = OpTensorReadARM %uint %source1 %coords1
+OpTensorWriteARM %destination1 %coords1 %value1
+%size1 = OpTensorQuerySizeARM %uint %source1 %zero
+OpReturnValue %size1
+OpFunctionEnd
+%copy2 = OpFunction %uint None %helperType2
+%source2 = OpFunctionParameter %tensor2
+%destination2 = OpFunctionParameter %tensor2
+%body2 = OpLabel
+%value2 = OpTensorReadARM %uint %source2 %coords2
+OpTensorWriteARM %destination2 %coords2 %value2
+%size2 = OpTensorQuerySizeARM %uint %source2 %one
+OpReturnValue %size2
+OpFunctionEnd
+)");
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+}
+
+TEST(TensorSpirvLowering, PreservesDistinctAggregateIdsInFunctionSignatures) {
+    // Both arrays have the same structure. Their IDs must remain distinct in
+    // parameters, return types and calls when tensor parameters are replaced.
+    auto spirv = assemble(R"(
+OpCapability Shader
+OpCapability TensorsARM
+OpExtension "SPV_ARM_tensors"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %data
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 0
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%one = OpConstant %uint 1
+%zero = OpConstant %uint 0
+%tensor = OpTypeTensorARM %uint %one
+%pointer = OpTypePointer UniformConstant %tensor
+%data = OpVariable %pointer UniformConstant
+%arrayA = OpTypeArray %uint %one
+%arrayB = OpTypeArray %uint %one
+%valueA = OpConstantNull %arrayA
+%valueB = OpConstantNull %arrayB
+%entryType = OpTypeFunction %void
+%helperTypeA = OpTypeFunction %arrayA %tensor %arrayA
+%helperTypeB = OpTypeFunction %arrayB %tensor %arrayB
+%main = OpFunction %void None %entryType
+%entry = OpLabel
+%loaded = OpLoad %tensor %data
+%resultA = OpFunctionCall %arrayA %helperA %loaded %valueA
+%resultB = OpFunctionCall %arrayB %helperB %loaded %valueB
+OpReturn
+OpFunctionEnd
+%helperA = OpFunction %arrayA None %helperTypeA
+%tensorA = OpFunctionParameter %tensor
+%argA = OpFunctionParameter %arrayA
+%bodyA = OpLabel
+%sizeA = OpTensorQuerySizeARM %uint %tensorA %zero
+OpReturnValue %argA
+OpFunctionEnd
+%helperB = OpFunction %arrayB None %helperTypeB
+%tensorB = OpFunctionParameter %tensor
+%argB = OpFunctionParameter %arrayB
+%bodyB = OpLabel
+%sizeB = OpTensorQuerySizeARM %uint %tensorB %zero
+OpReturnValue %argB
+OpFunctionEnd
+)");
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+}
+
+TEST(TensorSpirvLowering, SharesFunctionTypesBetweenTensorParametersAndAccessHelpers) {
+    // After replacing tensor parameters, these user functions have the same
+    // signatures as the generated read and write helpers.
+    auto spirv = assemble(R"(
+OpCapability Shader
+OpCapability TensorsARM
+OpExtension "SPV_ARM_tensors"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %data
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 0
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%one = OpConstant %uint 1
+%zero = OpConstant %uint 0
+%tensor = OpTypeTensorARM %uint %one
+%pointer = OpTypePointer UniformConstant %tensor
+%data = OpVariable %pointer UniformConstant
+%array = OpTypeArray %uint %one
+%coords = OpConstantNull %array
+%entryType = OpTypeFunction %void
+%readType = OpTypeFunction %uint %tensor %array %uint
+%writeType = OpTypeFunction %void %tensor %array %uint
+%main = OpFunction %void None %entryType
+%entry = OpLabel
+%loaded = OpLoad %tensor %data
+%result = OpFunctionCall %uint %read %loaded %coords %zero
+%written = OpFunctionCall %void %write %loaded %coords %result
+OpReturn
+OpFunctionEnd
+%read = OpFunction %uint None %readType
+%source = OpFunctionParameter %tensor
+%readCoords = OpFunctionParameter %array
+%unused = OpFunctionParameter %uint
+%readBody = OpLabel
+%value = OpTensorReadARM %uint %source %readCoords OutOfBoundsValueARM %one
+OpReturnValue %value
+OpFunctionEnd
+%write = OpFunction %void None %writeType
+%destination = OpFunctionParameter %tensor
+%writeCoords = OpFunctionParameter %array
+%writeValue = OpFunctionParameter %uint
+%writeBody = OpLabel
+OpTensorWriteARM %destination %writeCoords %writeValue
+OpReturn
+OpFunctionEnd
+)");
+    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+}
+
 TEST(TensorSpirvLowering, LowersNumericScalarLayoutVariants) {
     std::map<std::string_view, size_t> operators{{"cast", 0},    {"clamp", 0},   {"negate", 0},
                                                  {"concat", 0},  {"slice", 0},   {"transpose", 0},

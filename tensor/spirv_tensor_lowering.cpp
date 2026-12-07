@@ -27,13 +27,29 @@ namespace {
 using namespace tensor_spirv;
 
 struct TensorModule {
+    // Original OpTypeTensorARM result ID -> element type and rank information.
     std::map<uint32_t, TensorType> types;
+    // Array type declarations used for tensor descriptor arrays.
     std::vector<Instruction *> arrayTypes;
+    // Pointer type declarations for individual tensors and descriptor arrays.
     std::vector<Instruction *> pointerTypes;
+    // Global tensor descriptor variables, including descriptor arrays.
     std::vector<Instruction *> variables;
+    // Access chains selecting tensor descriptors from arrays.
     std::vector<Instruction *> accessChains;
+    // Loads producing tensor values from descriptors or pointer parameters.
     std::vector<Instruction *> loads;
+    // Tensor and pointer-to-tensor type IDs accepted as function parameters.
+    std::set<uint32_t> parameterTypeIds;
+    // Function type declarations containing those parameter types.
+    std::vector<Instruction *> functionTypes;
+    // Tensor value or pointer parameters to replace with metadata values.
+    std::vector<Instruction *> parameters;
+    // Call instruction and input-operand index of each tensor-pointer argument.
+    std::vector<std::pair<Instruction *, uint32_t>> pointerArguments;
+    // Read, write or size-query instruction paired with its original tensor type information.
     std::vector<std::pair<Instruction *, TensorType>> accesses;
+    // At least one descriptor-array index is not a literal or specialization constant.
     bool dynamicIndexing = false;
 };
 
@@ -53,6 +69,7 @@ class TensorLoweringPass final : public spvtools::opt::Pass {
     bool requireUniformDescriptor(const Instruction &inst);
     bool collectTensors(TensorModule &tensors);
     bool transformInterfaces(AccessState &state, const TensorModule &tensors);
+    bool transformFunctions(AccessState &state, const TensorModule &tensors);
     bool lowerAccesses(AccessState &state, const TensorModule &tensors);
     bool removeTensorDeclarations(const TensorModule &tensors);
 
@@ -159,8 +176,9 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
         }
         const auto literalRank = rank ? std::optional<uint32_t>{static_cast<uint32_t>(*rank)} : std::nullopt;
         tensors.types.emplace(inst.result_id(), TensorType{element, rankId, literalRank});
-        // TODO: Transform tensor function parameters.
-        if (!requireUses(inst.result_id(), {spv::Op::OpTypePointer, spv::Op::OpTypeArray, spv::Op::OpLoad})) {
+        tensors.parameterTypeIds.insert(inst.result_id());
+        if (!requireUses(inst.result_id(), {spv::Op::OpTypePointer, spv::Op::OpTypeArray, spv::Op::OpLoad,
+                                            spv::Op::OpTypeFunction, spv::Op::OpFunctionParameter})) {
             return false;
         }
     }
@@ -193,18 +211,45 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
         if (inst.GetSingleWordInOperand(0) != static_cast<uint32_t>(spv::StorageClass::UniformConstant)) {
             return reportError("TensorARM pointers must refer to uniform tensor descriptors");
         }
-        if (!requireUses(inst.result_id(),
-                         {spv::Op::OpVariable, spv::Op::OpAccessChain, spv::Op::OpInBoundsAccessChain})) {
-            return false;
+        if (tensors.types.count(pointeeTypeId)) {
+            tensors.parameterTypeIds.insert(inst.result_id());
+            if (!requireUses(inst.result_id(),
+                             {spv::Op::OpVariable, spv::Op::OpAccessChain, spv::Op::OpInBoundsAccessChain,
+                              spv::Op::OpTypeFunction, spv::Op::OpFunctionParameter})) {
+                return false;
+            }
+        } else {
+            if (!requireUses(inst.result_id(),
+                             {spv::Op::OpVariable, spv::Op::OpAccessChain, spv::Op::OpInBoundsAccessChain})) {
+                return false;
+            }
         }
         pointerTypeIds.insert(inst.result_id());
         tensors.pointerTypes.push_back(&inst);
+    }
+    for (auto &inst : context.types_values()) {
+        if (inst.opcode() != spv::Op::OpTypeFunction) {
+            continue;
+        }
+        if (tensors.parameterTypeIds.count(inst.GetSingleWordInOperand(0))) {
+            // TODO: Support tensor-valued function returns.
+            return reportError("Unsupported TensorARM function return type");
+        }
+        for (uint32_t i = 1; i < inst.NumInOperands(); ++i) {
+            if (tensors.parameterTypeIds.count(inst.GetSingleWordInOperand(i))) {
+                if (!requireUses(inst.result_id(), {spv::Op::OpFunction})) {
+                    return false;
+                }
+                tensors.functionTypes.push_back(&inst);
+                break;
+            }
+        }
     }
     for (auto *pointer : tensors.pointerTypes) {
         if (!context.get_def_use_mgr()->WhileEachUser(pointer, [&](Instruction *inst) {
                 if (inst->opcode() == spv::Op::OpVariable) {
                     if (!requireUses(inst->result_id(), {spv::Op::OpEntryPoint, spv::Op::OpLoad, spv::Op::OpAccessChain,
-                                                         spv::Op::OpInBoundsAccessChain})) {
+                                                         spv::Op::OpInBoundsAccessChain, spv::Op::OpFunctionCall})) {
                         return false;
                     }
                     tensors.variables.push_back(inst);
@@ -216,10 +261,45 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
     }
     for (auto &function : *context.module()) {
         if (!function.WhileEachInst([&](Instruction *inst) {
+                if (inst->opcode() == spv::Op::OpFunctionParameter && tensors.parameterTypeIds.count(inst->type_id())) {
+                    if (!requireUniformDescriptor(*inst)) {
+                        return false;
+                    }
+                    for (const auto *decoration :
+                         context.get_decoration_mgr()->GetDecorationsFor(inst->result_id(), false)) {
+                        const auto kind = static_cast<spv::Decoration>(decoration->GetSingleWordInOperand(1));
+                        if (kind != spv::Decoration::NonReadable && kind != spv::Decoration::NonWritable) {
+                            // TODO: Translate tensor memory qualifiers onto element accesses.
+                            return reportError("Unsupported TensorARM parameter decoration");
+                        }
+                    }
+                    if (tensors.types.count(inst->type_id())) {
+                        if (!requireUses(inst->result_id(), {spv::Op::OpTensorReadARM, spv::Op::OpTensorWriteARM,
+                                                             spv::Op::OpTensorQuerySizeARM, spv::Op::OpFunctionCall})) {
+                            return false;
+                        }
+                    } else {
+                        if (!requireUses(inst->result_id(), {spv::Op::OpLoad, spv::Op::OpFunctionCall})) {
+                            return false;
+                        }
+                    }
+                    tensors.parameters.push_back(inst);
+                } else if (inst->opcode() == spv::Op::OpFunctionCall) {
+                    for (uint32_t i = 1; i < inst->NumInOperands(); ++i) {
+                        const auto *argument = definition(inst->GetSingleWordInOperand(i));
+                        if (!argument) {
+                            return false;
+                        }
+                        const auto type = argument->type_id();
+                        if (tensors.parameterTypeIds.count(type) && !tensors.types.count(type)) {
+                            tensors.pointerArguments.emplace_back(inst, i);
+                        }
+                    }
+                }
                 if (pointerTypeIds.count(inst->type_id()) &&
                     (inst->opcode() == spv::Op::OpAccessChain || inst->opcode() == spv::Op::OpInBoundsAccessChain)) {
-                    if (!requireUses(inst->result_id(),
-                                     {spv::Op::OpLoad, spv::Op::OpAccessChain, spv::Op::OpInBoundsAccessChain})) {
+                    if (!requireUses(inst->result_id(), {spv::Op::OpLoad, spv::Op::OpAccessChain,
+                                                         spv::Op::OpInBoundsAccessChain, spv::Op::OpFunctionCall})) {
                         return false;
                     }
                     if (!requireUniformDescriptor(*inst)) {
@@ -248,12 +328,15 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                     const bool indexed = pointerTypeIds.count(pointer->type_id()) &&
                                          (pointer->opcode() == spv::Op::OpAccessChain ||
                                           pointer->opcode() == spv::Op::OpInBoundsAccessChain);
-                    if (!indexed && std::find(tensors.variables.begin(), tensors.variables.end(), pointer) ==
-                                        tensors.variables.end()) {
+                    const bool parameter =
+                        pointer->opcode() == spv::Op::OpFunctionParameter && pointerTypeIds.count(pointer->type_id());
+                    if (!indexed && !parameter &&
+                        std::find(tensors.variables.begin(), tensors.variables.end(), pointer) ==
+                            tensors.variables.end()) {
                         return reportError("TensorARM load must refer to a uniform tensor descriptor");
                     }
                     if (!requireUses(inst->result_id(), {spv::Op::OpTensorReadARM, spv::Op::OpTensorWriteARM,
-                                                         spv::Op::OpTensorQuerySizeARM})) {
+                                                         spv::Op::OpTensorQuerySizeARM, spv::Op::OpFunctionCall})) {
                         return false;
                     }
                     tensors.loads.push_back(inst);
@@ -263,8 +346,9 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                         return false;
                     }
                     const auto it = tensors.types.find(tensor->type_id());
-                    if (it == tensors.types.end() || tensor->opcode() != spv::Op::OpLoad) {
-                        return reportError("TensorARM access must use a loaded tensor descriptor");
+                    if (it == tensors.types.end() ||
+                        (tensor->opcode() != spv::Op::OpLoad && tensor->opcode() != spv::Op::OpFunctionParameter)) {
+                        return reportError("TensorARM access must use a loaded descriptor or tensor parameter");
                     }
                     tensors.accesses.emplace_back(inst, it->second);
                 }
@@ -350,11 +434,61 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
     for (auto *load : tensors.loads) {
         InstructionBuilder builder(&context, load, IRContext::kAnalysisDefUse);
         const auto selectedBlockPointer = load->GetSingleWordInOperand(0);
+        const auto *selectedBlock = definition(selectedBlockPointer);
+        if (!selectedBlock) {
+            return false;
+        }
+        if (selectedBlock->opcode() == spv::Op::OpFunctionParameter) {
+            // Tensor parameters become metadata values, so loading through one
+            // becomes a direct use of that value.
+            context.ReplaceAllUsesWith(load->result_id(), selectedBlockPointer);
+            context.KillInst(load);
+            continue;
+        }
         const auto descriptorMemberPointer =
             builder.AddAccessChain(state.descriptorPointerType, selectedBlockPointer, {descriptorMember})->result_id();
         load->SetResultType(state.descriptorType);
         load->SetInOperand(0, {descriptorMemberPointer});
         context.UpdateDefUse(load);
+    }
+    return true;
+}
+
+bool TensorLoweringPass::transformFunctions(AccessState &state, const TensorModule &tensors) {
+    auto &context = state.context;
+    for (auto *parameter : tensors.parameters) {
+        // Access restrictions describe tensor data, not the metadata value.
+        context.get_decoration_mgr()->RemoveDecorationsFrom(parameter->result_id());
+        parameter->SetResultType(state.descriptorType);
+        context.UpdateDefUse(parameter);
+    }
+    for (auto *functionType : tensors.functionTypes) {
+        std::vector<uint32_t> signature{functionType->GetSingleWordInOperand(0)};
+        signature.reserve(functionType->NumInOperands());
+        for (uint32_t i = 1; i < functionType->NumInOperands(); ++i) {
+            const auto type = functionType->GetSingleWordInOperand(i);
+            signature.push_back(tensors.parameterTypeIds.count(type) ? state.descriptorType : type);
+        }
+        context.ReplaceAllUsesWith(functionType->result_id(), state.getOrCreateFunctionType(signature));
+    }
+    const auto member = context.get_constant_mgr()->GetUIntConstId(0);
+    for (const auto &[call, operand] : tensors.pointerArguments) {
+        const auto argument = call->GetSingleWordInOperand(operand);
+        const auto *argumentValue = definition(argument);
+        if (!argumentValue) {
+            return false;
+        }
+        if (argumentValue->type_id() == state.descriptorType) {
+            // A nested call forwards its caller's metadata value unchanged.
+            continue;
+        }
+        // Load metadata at the call site, including when the argument selects
+        // an array descriptor. No uniform-buffer pointer crosses the call.
+        InstructionBuilder builder(&context, call, IRContext::kAnalysisDefUse);
+        const auto pointer = builder.AddAccessChain(state.descriptorPointerType, argument, {member})->result_id();
+        const auto descriptor = builder.AddLoad(state.descriptorType, pointer)->result_id();
+        call->SetInOperand(operand, {descriptor});
+        context.UpdateDefUse(call);
     }
     return true;
 }
@@ -516,6 +650,9 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
 
 bool TensorLoweringPass::removeTensorDeclarations(const TensorModule &tensors) {
     auto &context = *this->context();
+    for (auto *functionType : tensors.functionTypes) {
+        context.KillInst(functionType);
+    }
     for (auto *pointer : tensors.pointerTypes) {
         context.KillInst(pointer);
     }
@@ -553,7 +690,8 @@ spvtools::opt::Pass::Status TensorLoweringPass::Process() {
     }
     if (!tensors.types.empty()) {
         AccessState state(*context());
-        if (!transformInterfaces(state, tensors) || !lowerAccesses(state, tensors)) {
+        if (!transformInterfaces(state, tensors) || !transformFunctions(state, tensors) ||
+            !lowerAccesses(state, tensors)) {
             return Status::Failure;
         }
     }

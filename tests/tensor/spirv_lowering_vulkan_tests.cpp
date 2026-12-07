@@ -621,6 +621,80 @@ TEST_F(TensorLoweringForVulkan, DirectDescriptorArraysAndPartialUpdates) {
     }
 }
 
+TEST_F(TensorLoweringForVulkan, DirectTensorArgumentsPreserveSelectedDescriptorsAndBounds) {
+    const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
+    ensureDevice();
+    if (!dynamicIndexingSupported) {
+        GTEST_SKIP() << "Tensor descriptor arrays require dynamic indexing";
+    }
+    TensorShaderSource source;
+    source.tensors = {{"sources", "uint", "2", 0, 0, "", "2"},
+                      {"destinations", "uint", "2", 0, 1, "", "2"},
+                      {"results", "uint", "1", 0, 2},
+                      {"selection", "uint", "1", 0, 3}};
+    source.declarations = R"(
+uint width(tensorARM<uint, 2> data) {
+    return tensorSizeARM(data, 1);
+}
+uint readAt(readonly tensorARM<uint, 2> data, uint y, uint x) {
+    uint value;
+    tensorReadARM(data, uint[](y, x), value);
+    return value;
+}
+void writeAt(writeonly tensorARM<uint, 2> data, uint y, uint x, uint value) {
+    tensorWriteARM(data, uint[](y, x), value);
+}
+void copy(tensorARM<uint, 2> source, tensorARM<uint, 2> destination,
+          tensorARM<uint, 1> sizes, uint slot) {
+    uint value = readAt(source, tensorSizeARM(source, 0) - 1, width(source) - 1);
+    writeAt(destination, tensorSizeARM(destination, 0) - 1, width(destination) - 1, value);
+    tensorWriteARM(sizes, uint[](slot), width(source));
+    tensorWriteARM(sizes, uint[](slot + 1), width(destination));
+    tensorWriteARM(sizes, uint[](slot + 2), readAt(source, 0, width(source)));
+    writeAt(destination, 0, width(destination), 999u);
+}
+void forward(tensorARM<uint, 2> source, tensorARM<uint, 2> destination,
+             tensorARM<uint, 1> sizes, uint slot) {
+    copy(source, destination, sizes, slot);
+}
+)";
+    source.body = R"(
+    uint index;
+    tensorReadARM(selection, uint[](0), index);
+    forward(sources[index], destinations[1 - index], results, 0);
+    forward(sources[1 - index], destinations[index], results, 3);
+)";
+    const auto shader = compileTensorShader(source);
+    const std::array<utilities::Shape, 2> inputShapes{{
+        {vk::Format::eR32Uint, {2, 3}, {32, 8}},
+        {vk::Format::eR32Uint, {3, 2}, {48, 12}},
+    }};
+    const std::array<utilities::Shape, 2> outputShapes{{
+        {vk::Format::eR32Uint, {2, 4}, {48, 8}},
+        {vk::Format::eR32Uint, {3, 3}, {64, 12}},
+    }};
+    const auto first = makeTestTensor<uint32_t>(device, inputShapes[0], {1, 2, 3, 4, 5, 6});
+    const auto second = makeTestTensor<uint32_t>(device, inputShapes[1], {11, 12, 13, 14, 15, 16});
+    const auto firstOutput = makeTestTensor<uint32_t>(device, outputShapes[0], std::vector<uint32_t>(8, 0));
+    const auto secondOutput = makeTestTensor<uint32_t>(device, outputShapes[1], std::vector<uint32_t>(9, 0));
+    const Shape resultShape{vk::Format::eR32Uint, {6}};
+    auto results = makeTestTensor(device, resultShape);
+    auto selection = makeTestTensor(device, Shape{vk::Format::eR32Uint, {1}});
+    const utilities::TensorComputePipeline::DescriptorMap descriptors{
+        {{0, {first, second}}, {1, {firstOutput, secondOutput}}, {2, {results}}, {3, {selection}}}};
+    utilities::TensorComputePipeline pipeline(device, descriptors, shader);
+    for (uint32_t index = 0; index < 2; ++index) {
+        SCOPED_TRACE(index);
+        std::memcpy(selection->data(), &index, sizeof(index));
+        pipeline.dispatchSubmit(1, 1, 1);
+        const std::vector<uint32_t> expected =
+            index == 0 ? std::vector<uint32_t>{3, 3, 0, 2, 4, 0} : std::vector<uint32_t>{2, 4, 0, 3, 3, 0};
+        expectTensorValues(*results, resultShape, expected);
+        expectTensorValues<uint32_t>(*firstOutput, outputShapes[0], {0, 0, 0, 0, 0, 0, 0, 16});
+        expectTensorValues<uint32_t>(*secondOutput, outputShapes[1], {0, 0, 0, 0, 0, 0, 0, 0, 6});
+    }
+}
+
 TEST_F(TensorLoweringForVulkan, DirectDescriptorReplacementAfterBinding) {
     const ScopedEnvironment environment("VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE", "1");
     ensureDevice();
