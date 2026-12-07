@@ -65,7 +65,7 @@ TEST(GraphExtInstContext, RejectsPackedScaledConcatBeforePipelineCreation) {
                               VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM,
                               VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM}) {
         SCOPED_TRACE(format);
-        expectScaledConcatRejection(format, "Block-scaled layout operations require FP8 E4M3 or E5M2 values");
+        expectScaledConcatRejection(format, "Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
     }
 }
 
