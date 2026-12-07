@@ -8,6 +8,7 @@
 #include "mlel/pipeline.hpp"
 #include "mlel/tensor.hpp"
 #include "mlel/utils.hpp"
+#include "tensor_test_utils.hpp"
 #include "tensor_view.hpp"
 #include "vulkan_test_utils.hpp"
 #include <algorithm>
@@ -652,11 +653,11 @@ TEST_F(MLEmulationLayerGraphForVulkan, TensorArray) {
     std::vector<std::shared_ptr<Tensor>> inputTensors;
     std::vector<std::shared_ptr<Tensor>> outputTensors;
     for ([[maybe_unused]] auto _ : {1, 2, 3, 4}) {
-        auto inputTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, std::vector<int64_t>{4}});
+        auto inputTensor = makeShaderTensor(device, {vk::Format::eR8Sint, {4}});
         inputTensors.push_back(std::move(inputTensor));
     }
     for ([[maybe_unused]] auto _ : {1, 2, 3, 4}) {
-        auto outputTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, std::vector<int64_t>{4}});
+        auto outputTensor = makeShaderTensor(device, {vk::Format::eR8Sint, {4}});
         outputTensors.push_back(std::move(outputTensor));
     }
 
@@ -731,9 +732,9 @@ void main() {
     tensorWriteARM(destination, uint[](0, 0xffffffffu), 42u);
 }
 )");
-    auto input = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {2, 3}, {32, 4}});
-    auto output = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {2, 3}, {32, 4}});
-    auto results = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {15}});
+    auto input = makeShaderTensor(device, {vk::Format::eR32Uint, {2, 3}, {32, 4}});
+    auto output = makeShaderTensor(device, {vk::Format::eR32Uint, {2, 3}, {32, 4}});
+    auto results = makeShaderTensor(device, {vk::Format::eR32Uint, {15}});
     std::vector<uint32_t> inputData(16, 0xdeadbeef);
     for (uint32_t row = 0; row < 2; ++row) {
         for (uint32_t col = 0; col < 3; ++col) {
@@ -759,8 +760,8 @@ void main() {
 TEST_F(MLEmulationLayerGraphForVulkan, CreateTensorComputePipeline) {
 
     const auto spirv = compileGlsl(fileToString("tensor.comp"));
-    auto inputTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, std::vector<int64_t>{1, 2, 2, 2}});
-    auto outputTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, std::vector<int64_t>{1, 2, 2, 2}});
+    auto inputTensor = makeShaderTensor(device, {vk::Format::eR8Sint, {1, 2, 2, 2}});
+    auto outputTensor = makeShaderTensor(device, {vk::Format::eR8Sint, {1, 2, 2, 2}});
     const TensorComputePipeline::DescriptorMap descriptorMap = {
         {
             // set 0
@@ -916,7 +917,7 @@ TEST_P(TensorImageAliasing, OptimalTensorImageAliasingUsesImageRowPitch) {
     };
     vk::raii::TensorViewARM tensorView{&(*device), tensorViewCreateInfo};
 
-    auto placeholderTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Uint, dimensions});
+    auto placeholderTensor = makeShaderTensor(device, {vk::Format::eR8Uint, dimensions});
     const TensorComputePipeline::DescriptorMap descriptorMap = {{{0, {placeholderTensor}}}};
     const auto spirv = compileGlsl(fileToString("tensor_image_alias.comp"));
     TensorComputePipeline computePipeline{device, descriptorMap, spirv};
@@ -1001,11 +1002,11 @@ INSTANTIATE_TEST_SUITE_P(BindingOrders, TensorImageAliasing, testing::Values(0u,
 
 TEST_F(MLEmulationLayerGraphForVulkan, CopyNonPackedTensorTwice) {
     const std::vector<int64_t> dimensions{2, 4};
-    const std::vector<uint8_t> data;
-    const auto useForCopy = true;
-    auto source = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, dimensions}, data, useForCopy);
-    auto first = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, dimensions, {8, 1}}, data, useForCopy);
-    auto second = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, dimensions, {8, 1}}, data, useForCopy);
+    auto source = makeShaderTensor(device, {vk::Format::eR8Sint, dimensions}, vk::TensorUsageFlagBitsARM::eTransferSrc);
+    auto first =
+        makeShaderTensor(device, {vk::Format::eR8Sint, dimensions, {8, 1}}, vk::TensorUsageFlagBitsARM::eTransferDst);
+    auto second =
+        makeShaderTensor(device, {vk::Format::eR8Sint, dimensions, {8, 1}}, vk::TensorUsageFlagBitsARM::eTransferDst);
     const vk::CommandPoolCreateInfo poolInfo{vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
                                              device->getPhysicalDevice()->getComputeFamilyIndex()};
     vk::raii::CommandPool pool(&(*device), poolInfo);
@@ -1044,11 +1045,10 @@ TEST_F(MLEmulationLayerGraphForVulkan, CopyLargeNonPackedTensor) {
     const std::vector<int64_t> dimensions{1, 1920, 1080, 3};
     const std::vector<int64_t> strides = {12441600, 6480, 6, 2};
 
-    const std::vector<uint8_t> data;
-    const auto useForCopy = true;
-    auto inputTensor = std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, dimensions}, data, useForCopy);
+    auto inputTensor =
+        makeShaderTensor(device, {vk::Format::eR8Sint, dimensions}, vk::TensorUsageFlagBitsARM::eTransferSrc);
     auto outputTensor =
-        std::make_shared<Tensor>(device, Shape{vk::Format::eR8Sint, dimensions, strides}, data, useForCopy);
+        makeShaderTensor(device, {vk::Format::eR8Sint, dimensions, strides}, vk::TensorUsageFlagBitsARM::eTransferDst);
     const auto elementCount = inputTensor->size();
     std::vector<uint8_t> expected(elementCount);
     for (size_t i = 0; i < elementCount; ++i) {

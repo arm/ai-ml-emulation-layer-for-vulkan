@@ -123,12 +123,12 @@ createDevice(vk::raii::Instance &instance, const std::vector<const char *> &enab
 vk::raii::TensorARM createTensor(vk::raii::Device &device, const std::vector<int64_t> &dimensions,
                                  const std::vector<int64_t> &strides) {
     vk::TensorDescriptionARM tensorDescription{
-        vk::TensorTilingARM::eLinear, // tiling
-        vk::Format::eR8Sint,          // format
-        uint32_t(dimensions.size()),  // dimensions count
-        dimensions.data(),            // dimensions
-        nullptr,                      // strides
-        {},                           // usage flags
+        vk::TensorTilingARM::eLinear,        // tiling
+        vk::Format::eR8Sint,                 // format
+        uint32_t(dimensions.size()),         // dimensions count
+        dimensions.data(),                   // dimensions
+        nullptr,                             // strides
+        vk::TensorUsageFlagBitsARM::eShader, // usage flags
     };
 
     if (!strides.empty()) {

@@ -76,12 +76,12 @@ vk::Format Shape::getFormat() const { return format; }
  *******************************************************************************/
 
 Tensor::Tensor(const std::shared_ptr<Device> &_device, const Shape &_shape, const std::vector<uint8_t> &_data,
-               bool useForCopy)
-    : Tensor(_device, _shape, _data.data(), _data.size(), useForCopy) {}
+               vk::TensorUsageFlagsARM usage)
+    : Tensor(_device, _shape, _data.data(), _data.size(), usage) {}
 
 Tensor::Tensor(const std::shared_ptr<Device> &_device, const Shape &_shape, const uint8_t *_pointer, const size_t _size,
-               bool useForCopy)
-    : shape{_shape}, physicalDevice{_device->getPhysicalDevice()}, device{_device}, tensor{createTensor(useForCopy)},
+               vk::TensorUsageFlagsARM usage)
+    : shape{_shape}, physicalDevice{_device->getPhysicalDevice()}, device{_device}, tensor{createTensor(usage)},
       memoryRequirements{getTensorMemoryRequirements()}, deviceMemory{allocateTensorMemory()},
       pointer{bindAndMapTensor()}, tensorView{createTensorView()}, tensorDescription{createTensorDescription()} {
     setData(_pointer, _size);
@@ -155,15 +155,14 @@ void Tensor::print() const {
     std::cout.flags(coutFlags);
 }
 
-vk::raii::TensorARM Tensor::createTensor(bool useForCopy) const {
-    const auto flags = useForCopy ? vk::TensorUsageFlagBitsARM::eShader : vk::TensorUsageFlagsARM{};
+vk::raii::TensorARM Tensor::createTensor(vk::TensorUsageFlagsARM usage) const {
     const vk::TensorDescriptionARM vkTensorDescription{
         vk::TensorTilingARM::eLinear,           // tiling
         shape.getFormat(),                      // format
         uint32_t(shape.getDimensions().size()), // dimensions count
         shape.getDimensions().data(),           // dimensions
         shape.getStrides().data(),              // strides
-        flags,                                  // usage flags
+        usage,                                  // usage flags
     };
 
     const vk::TensorCreateInfoARM tensorCreateInfo{

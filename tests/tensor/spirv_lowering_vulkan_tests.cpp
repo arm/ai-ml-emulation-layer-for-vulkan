@@ -349,9 +349,9 @@ class TensorRuntimeBoundsForVulkan : public TensorLoweringForVulkan, public test
 )";
         utils::replaceAll(source.body, "COORDINATE_VALUES", coordinateValues);
         const auto shader = compileTensorShader(source);
-        auto input = std::make_shared<Tensor>(device, shape);
-        auto coordinates = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {static_cast<int64_t>(rank)}});
-        auto result = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {1}});
+        auto input = makeShaderTensor(device, shape);
+        auto coordinates = makeShaderTensor(device, {vk::Format::eR32Uint, {static_cast<int64_t>(rank)}});
+        auto result = makeShaderTensor(device, {vk::Format::eR32Uint, {1}});
         std::vector<uint32_t> inputData(input->size() / sizeof(uint32_t), 0xdeadbeef);
         for (size_t i = 0; i < shape.elementCount(); ++i) {
             inputData[shape.getElementOffset(i) / sizeof(uint32_t)] = 100 + static_cast<uint32_t>(i);
@@ -721,9 +721,9 @@ const uint OUTPUT_RANK = OUTPUT_BASE + 1;
             strides[i - 1] = stride;
             stride *= 3;
         }
-        return std::make_shared<Tensor>(device, Shape{vk::Format::eR64Uint, dimensions, strides});
+        return makeShaderTensor(device, {vk::Format::eR64Uint, dimensions, strides});
     };
-    auto results = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {2}});
+    auto results = makeShaderTensor(device, {vk::Format::eR32Uint, {2}});
     const utilities::TensorComputePipeline::DescriptorMap initial{
         {{0, {makeTensor(2)}}, {1, {makeTensor(2)}}, {2, {results}}}};
     // Recreating the module also exercises reuse of its cached lowered SPIR-V.
@@ -815,19 +815,18 @@ layout(constant_id = 1) const uint OUTPUT_RANK = 1;
         }
         return Shape{vk::Format::eR8BoolARM, dimensions, strides};
     };
-    auto results = std::make_shared<Tensor>(device, Shape{vk::Format::eR32Uint, {4}});
-    const utilities::TensorComputePipeline::DescriptorMap initial{
-        {{0, {std::make_shared<Tensor>(device, makeShape(2, 4, 3))}},
-         {1, {std::make_shared<Tensor>(device, makeShape(1, 8, 2))}},
-         {2, {results}}}};
+    auto results = makeShaderTensor(device, {vk::Format::eR32Uint, {4}});
+    const utilities::TensorComputePipeline::DescriptorMap initial{{{0, {makeShaderTensor(device, makeShape(2, 4, 3))}},
+                                                                   {1, {makeShaderTensor(device, makeShape(1, 8, 2))}},
+                                                                   {2, {results}}}};
     SpecializedTensorPipeline pipeline(device, initial, shader);
     for (const auto &[inputRank, outputRank] :
          std::vector<std::pair<uint32_t, uint32_t>>{{2, 1}, {1, 6}, {6, 3}, {4, 5}, {5, 2}, {3, 4}}) {
         SCOPED_TRACE(std::to_string(inputRank) + " -> " + std::to_string(outputRank));
         const auto inputShape = makeShape(inputRank, 4, 3);
         const auto outputShape = makeShape(outputRank, 8, 2);
-        auto input = std::make_shared<Tensor>(device, inputShape);
-        auto output = std::make_shared<Tensor>(device, outputShape);
+        auto input = makeShaderTensor(device, inputShape);
+        auto output = makeShaderTensor(device, outputShape);
         // The shader selects coordinate 1 on every axis except the innermost.
         auto rowOffset = [](const Shape &shape) {
             size_t offset = 0;
