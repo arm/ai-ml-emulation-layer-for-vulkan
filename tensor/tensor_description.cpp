@@ -56,7 +56,9 @@ VkBufferUsageFlags TensorLayout::convertToBufferUsageFlags(VkTensorUsageFlagsARM
 #ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
     bufferUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 #endif
-    if (tensorUsage & VK_TENSOR_USAGE_SHADER_BIT_ARM) {
+    // Strided tensor transfers bind both backing buffers as storage descriptors.
+    if (tensorUsage & (VK_TENSOR_USAGE_SHADER_BIT_ARM | VK_TENSOR_USAGE_DATA_GRAPH_BIT_ARM |
+                       VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM | VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM)) {
         bufferUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     }
     if (tensorUsage & VK_TENSOR_USAGE_TRANSFER_SRC_BIT_ARM) {
@@ -64,9 +66,6 @@ VkBufferUsageFlags TensorLayout::convertToBufferUsageFlags(VkTensorUsageFlagsARM
     }
     if (tensorUsage & VK_TENSOR_USAGE_TRANSFER_DST_BIT_ARM) {
         bufferUsage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    }
-    if (tensorUsage & VK_TENSOR_USAGE_DATA_GRAPH_BIT_ARM) {
-        bufferUsage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     }
     return bufferUsage;
 }
