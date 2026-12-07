@@ -110,10 +110,15 @@ void validateMxLayoutPair(const TensorDescriptor &input, const TensorDescriptor 
         return;
     }
     if (!inputScaled || !outputScaled || input.getFormat() != output.getFormat()) {
-        throw std::invalid_argument("MXFP8 layout operations require matching scaled input and output formats");
+        throw std::invalid_argument("MX layout operations require matching scaled input and output formats");
     }
-    if (!isFp8ValueFormat(input.getFormat())) {
-        throw std::invalid_argument("Block-scaled layout operations require FP8 E4M3 or E5M2 values");
+    // These shared layout shaders address one byte per value; packed FP4/FP6 need different accesses.
+    bool supportedFormat = isFp8ValueFormat(input.getFormat());
+#ifdef VK_ARM_tensors2
+    supportedFormat = supportedFormat || input.getFormat() == VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
+#endif
+    if (!supportedFormat) {
+        throw std::invalid_argument("Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
     }
 #ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
     throw std::invalid_argument("Block-scaled layout operations are unavailable in this Darwin build");
@@ -135,7 +140,7 @@ void validateConcatSlice(const TensorDescriptor &input, const TensorDescriptor &
     }
     if (uint64_t(offset) + uint64_t(inputShape[axis]) > uint64_t(outputShape[axis]) ||
         (output.getBlockScaling() && axis + 1 == outputShape.size() && offset % ocpMicroscalingBlockSize != 0)) {
-        throw std::invalid_argument("CONCAT input slice exceeds the output or splits an MXFP8 block");
+        throw std::invalid_argument("CONCAT input slice exceeds the output or splits an MX block");
     }
 }
 
@@ -2842,7 +2847,7 @@ void GraphPipeline::makeRescale(const std::shared_ptr<TensorDescriptor> &input,
 void GraphPipeline::makeReshape(const std::shared_ptr<TensorDescriptor> &input,
                                 const std::shared_ptr<TensorDescriptor> &output, const std::string &debugName) {
     if (input->getBlockScaling() && input->getShapeSize() != output->getShapeSize()) {
-        throw std::invalid_argument("MXFP8 RESHAPE must preserve the number of values and scales");
+        throw std::invalid_argument("MX RESHAPE must preserve the number of values and scales");
     }
     makePipeline<Reshape>(input, output, debugName);
 }

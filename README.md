@@ -583,7 +583,7 @@ SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
 On non-Darwin builds, the experimental import also supports block-scaled
-`CONCAT` and `RESHAPE` with FP8 values and E8M0 scales.
+`CONCAT` and `RESHAPE` with FP8 or MXINT8 values and E8M0 scales.
 
 Supplying optional operands to `CAST`, `GATHER` or `SCATTER` is unsupported,
 including explicitly supplied defaults. These forms, unknown operation

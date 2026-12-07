@@ -594,25 +594,28 @@ TEST_F(MxShaders, MxInt8SignedDecodeAndPlaneCopy) {
 
 #    ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
-    auto &input = tensor(e4m3, {4, 32}, true, 32);
-    auto &output = tensor(e4m3, {1, 2, 64}, true, 64);
-    constexpr size_t valueCount = 4 * 32;
-    constexpr std::array<uint8_t, 4> scales{120, 126, 128, 134};
-    for (size_t i = 0; i < valueCount; ++i) {
-        input.element<uint8_t>(0, i) = static_cast<uint8_t>(i + 1);
-    }
-    for (size_t i = 0; i < scales.size(); ++i) {
-        input.element<uint8_t>(1, i) = scales[i];
-    }
+    for (const auto format : {e4m3, mxint8}) {
+        SCOPED_TRACE(format);
+        auto &input = tensor(format, {4, 32}, true, 32);
+        auto &output = tensor(format, {1, 2, 64}, true, 64);
+        constexpr size_t valueCount = 4 * 32;
+        constexpr std::array<uint8_t, 4> scales{120, 126, 128, 134};
+        for (size_t i = 0; i < valueCount; ++i) {
+            input.element<uint8_t>(0, i) = static_cast<uint8_t>(i + 1);
+        }
+        for (size_t i = 0; i < scales.size(); ++i) {
+            input.element<uint8_t>(1, i) = scales[i];
+        }
 
-    const std::array bindings{&input, &output};
-    const std::string source = R"(
+        const std::array bindings{&input, &output};
+        const std::string source = R"(
 OpCapability Shader
 OpCapability GraphARM
 OpCapability TensorsARM
 OpCapability TensorsBlockScaledARM
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
+OpCapability MXInt8EXT
 OpExtension "SPV_ARM_graph"
 OpExtension "SPV_ARM_tensors"
 OpExtension "SPV_ARM_tensors_block_scaled"
@@ -634,17 +637,19 @@ OpDecorate %output_var Binding 1
 %u32val = OpConstant %u32 32
 %u64val = OpConstant %u32 64
 %e4 = OpTypeFloat 8 Float8E4M3EXT
+%i8 = OpTypeFloat 8 MXInt8EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
 %array1 = OpTypeArray %u32 %u1
 %array2 = OpTypeArray %u32 %u2
 %array3 = OpTypeArray %u32 %u3
 %block = OpConstantComposite %array1 %u32val
-%mx_e4 = OpTypeTensorScaledBlockARM %e4 %e8 %block
+%mx_value = OpTypeTensorScaledBlockARM )" +
+                                   std::string(floatFormats.at(format).spirvType) + R"( %e8 %block
 %input_shape = OpConstantComposite %array2 %u4 %u32val
 %output_shape = OpConstantComposite %array3 %u1 %u2 %u64val
 %shape_shape = OpConstantComposite %array1 %u3
-%input_type = OpTypeTensorARM %mx_e4 %u2 %input_shape
-%output_type = OpTypeTensorARM %mx_e4 %u3 %output_shape
+%input_type = OpTypeTensorARM %mx_value %u2 %input_shape
+%output_type = OpTypeTensorARM %mx_value %u3 %output_shape
 %shape_type = OpTypeTensorARM %u32 %u1 %shape_shape
 %shape = OpConstantComposite %shape_type %u1 %u2 %u64val
 %input_ptr = OpTypePointer UniformConstant %input_type
@@ -659,20 +664,22 @@ OpGraphEntryPointARM %graph "main" %input_var %output_var
 OpGraphSetOutputARM %result %u0
 OpGraphEndARM
 )";
-    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
+        ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
 
-    for (size_t i = 0; i < valueCount; ++i) {
-        EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i + 1)) << "value index " << i;
-    }
-    for (size_t i = 0; i < scales.size(); ++i) {
-        EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
-    }
+        for (size_t i = 0; i < valueCount; ++i) {
+            EXPECT_EQ(output.element<uint8_t>(0, i), static_cast<uint8_t>(i + 1)) << "value index " << i;
+        }
+        for (size_t i = 0; i < scales.size(); ++i) {
+            EXPECT_EQ(output.element<uint8_t>(1, i), scales[i]) << "scale index " << i;
+        }
 
-    auto malformed = source;
-    const auto at = malformed.find("%tosa RESHAPE");
-    ASSERT_NE(at, std::string::npos);
-    malformed.replace(at, std::strlen("%tosa RESHAPE"), "%legacy RESHAPE");
-    runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "require TOSA.1x.1");
+        auto malformed = source;
+        const auto at = malformed.find("%tosa RESHAPE");
+        ASSERT_NE(at, std::string::npos);
+        malformed.replace(at, std::strlen("%tosa RESHAPE"), "%legacy RESHAPE");
+        runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "require TOSA.1x.1");
+        operands.clear();
+    }
 }
 #    endif
 
@@ -954,6 +961,7 @@ OpCapability TensorsARM
 OpCapability TensorsBlockScaledARM
 OpCapability Float8EXT
 OpCapability Float8UnsignedE8M0EXT
+OpCapability MXInt8EXT
 OpExtension "SPV_ARM_graph"
 OpExtension "SPV_ARM_tensors"
 OpExtension "SPV_ARM_tensors_block_scaled"
@@ -976,12 +984,13 @@ OpName %mx_value "scaled element"
 %e4 = OpTypeFloat 8 Float8E4M3EXT
 %e5 = OpTypeFloat 8 Float8E5M2EXT
 %e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%i8 = OpTypeFloat 8 MXInt8EXT
 %array1 = OpTypeArray %u32 %u1
 %array2 = OpTypeArray %u32 %u2
 %array4 = OpTypeArray %u32 %u4
 %block = OpConstantComposite %array1 %u32val
 )";
-        source << "%mx_value = OpTypeTensorScaledBlockARM " << (format == e4m3 ? "%e4" : "%e5") << " %e8 %block\n";
+        source << "%mx_value = OpTypeTensorScaledBlockARM " << floatFormats.at(format).spirvType << " %e8 %block\n";
         source << "%mx_other = OpTypeTensorScaledBlockARM " << (format == e4m3 ? "%e5" : "%e4") << " %e8 %block\n";
         for (size_t i = 0; i < bindings.size(); ++i) {
             const auto &operand = *bindings[i];
@@ -1081,9 +1090,9 @@ TEST_P(MxLayoutGraphs, BlockScaledConcat) {
     runGraph(mismatched, concatGraphSource(mismatched), VK_ERROR_UNKNOWN, "matching scaled");
 }
 
-INSTANTIATE_TEST_SUITE_P(Fp8Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2),
+INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8),
                          [](const testing::TestParamInfo<VkFormat> &info) {
-                             return info.param == e4m3 ? "E4M3" : "E5M2";
+                             return info.param == mxint8 ? "MxInt8" : info.param == e4m3 ? "E4M3" : "E5M2";
                          });
 
 #    endif
