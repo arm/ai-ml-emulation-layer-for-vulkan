@@ -5,6 +5,7 @@
 
 #include "compute_graph_op.hpp"
 #include "graph_pass_ext_inst.hpp"
+#include "mlel/pipeline.hpp"
 #include "mlel/utils.hpp"
 #include "tensor.hpp"
 
@@ -16,12 +17,19 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 
 namespace mlsdk::el::compute {
 namespace {
+
+TEST(GraphConstants, MissingLookupDoesNotInsertAConstant) {
+    utilities::GraphConstants constants;
+    EXPECT_THROW(static_cast<void>(constants[1]), std::out_of_range);
+    EXPECT_TRUE(constants.getGraphPipelineConstants().empty());
+}
 
 #ifdef VK_ARM_tensors2
 class BlockScaledConstants : public testing::Test {

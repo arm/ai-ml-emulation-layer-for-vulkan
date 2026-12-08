@@ -92,7 +92,7 @@ const std::map<uint32_t, std::shared_ptr<GraphPipelineConstantTensor>> &GraphCon
     return constants;
 }
 
-GraphPipelineConstantTensor &GraphConstants::operator[](uint32_t id) { return *constants[id]; }
+GraphPipelineConstantTensor &GraphConstants::operator[](uint32_t id) { return *constants.at(id); }
 
 /*******************************************************************************
  * PipelineBase
