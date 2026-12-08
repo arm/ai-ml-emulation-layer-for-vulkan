@@ -21,10 +21,8 @@
   block-scaled `CONV2D` and intermediate storage to MXINT8/E8M0 tensors.
   Each block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
   MXINT8 values use signed-byte values divided by 64 before block scaling.
-- Added experimental block-scaled `CONCAT` and `RESHAPE` for FP4, FP6, FP8 and
-  MXINT8 values with E8M0 scales.
-- Added experimental block-scaled nearest `RESIZE` for FP4, FP6 and FP8 values
-  with E8M0 scales.
+- Added experimental block-scaled `CONCAT`, `RESHAPE` and nearest `RESIZE` for
+  FP4, FP6, FP8 and MXINT8 values with E8M0 scales.
 - Extend block-scaled `CONV2D` to FP4 E2M1 and FP6 E2M3 and E3M2 inputs and
   weights, with one E8M0 scale per 32 input channels.
 - Fix premature overflow in `CONV2D` with FP16 accumulation when a scaled

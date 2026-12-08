@@ -140,17 +140,14 @@ void validateResize(const TensorDescriptor &input, const TensorDescriptor &outpu
     if (!input.getBlockScaling()) {
         return;
     }
-    if (getFormatInfo(input.getFormat())->encoding == ScalarType::MxInt8) {
-        throw std::invalid_argument("Block-scaled RESIZE requires FP4, FP6 or FP8 values");
-    }
     const auto &inputShape = input.getDimensions();
     const auto &outputShape = output.getDimensions();
     if (mode != 1 || inputShape.size() != 4 || outputShape.size() != 4 || inputShape[0] != outputShape[0] ||
         inputShape[3] != outputShape[3]) {
-        throw std::invalid_argument("MXFP RESIZE requires nearest mode and matching NHWC batch/channel dimensions");
+        throw std::invalid_argument("MX RESIZE requires nearest mode and matching NHWC batch/channel dimensions");
     }
     if (inputShape.back() % ocpMicroscalingBlockSize != 0) {
-        throw std::invalid_argument("MXFP RESIZE requires channel dimensions to be multiples of 32");
+        throw std::invalid_argument("MX RESIZE requires channel dimensions to be multiples of 32");
     }
     for (size_t axis = 0; axis < 2; ++axis) {
         const int64_t numerator = scale[2 * axis];
@@ -160,11 +157,11 @@ void validateResize(const TensorDescriptor &input, const TensorDescriptor &outpu
         if (numerator <= 0 || numerator > 2048 || denominator <= 0 || denominator >= 16 * numerator ||
             start < -numerator || start >= 16 * numerator || end < -16 * numerator || end >= numerator ||
             inputShape[axis + 1] >= 16384 || outputShape[axis + 1] >= 16384) {
-            throw std::invalid_argument("Invalid MXFP RESIZE scale, offset, border or spatial dimensions");
+            throw std::invalid_argument("Invalid MX RESIZE scale, offset, border or spatial dimensions");
         }
         const int64_t scaledSize = ((inputShape[axis + 1] - 1) * numerator) - start + end;
         if (scaledSize % denominator != 0 || outputShape[axis + 1] != scaledSize / denominator + 1) {
-            throw std::invalid_argument("MXFP RESIZE output shape does not match scale, offset and border");
+            throw std::invalid_argument("MX RESIZE output shape does not match scale, offset and border");
         }
     }
 }

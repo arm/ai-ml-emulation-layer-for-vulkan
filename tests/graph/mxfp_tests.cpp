@@ -1185,10 +1185,6 @@ OpGraphEntryPointARM %graph "main" %var0 %var1
 OpGraphSetOutputARM %result %u0
 OpGraphEndARM
 )";
-    if (format == mxint8) {
-        runGraph(bindings, source, VK_ERROR_UNKNOWN, "Block-scaled RESIZE requires FP");
-        return;
-    }
     ASSERT_NO_FATAL_FAILURE(runGraph(bindings, source));
 
     for (size_t y = 0; y < sourceRows.size(); ++y) {
@@ -1215,7 +1211,7 @@ OpGraphEndARM
     runGraph(bindings, malformed, VK_ERROR_UNKNOWN, "RESIZE requires nearest mode");
 }
 
-class Fp8LayoutGraphs : public MxLayoutGraphs {
+class MxByteLayoutGraphs : public MxLayoutGraphs {
   protected:
     static std::string layoutChainSource(const Bindings &bindings, uint32_t scaleNumerator, uint32_t scaleDenominator) {
         std::ostringstream source;
@@ -1247,7 +1243,7 @@ OpGraphEndARM
     }
 };
 
-TEST_P(Fp8LayoutGraphs, BlockScaledLayoutChain) {
+TEST_P(MxByteLayoutGraphs, BlockScaledLayoutChain) {
     const auto format = GetParam();
     constexpr size_t blockSize = 32;
     constexpr size_t blocksPerPixel = 2;
@@ -1320,7 +1316,7 @@ const auto layoutFormatName = [](const testing::TestParamInfo<VkFormat> &info) {
     return info.param == mxint8 ? "MxInt8" : info.param == e4m3 ? "E4M3" : "E5M2";
 };
 INSTANTIATE_TEST_SUITE_P(Formats, MxLayoutGraphs, testing::Values(e4m3, e5m2, mxint8), layoutFormatName);
-INSTANTIATE_TEST_SUITE_P(Fp8Formats, Fp8LayoutGraphs, testing::Values(e4m3, e5m2), layoutFormatName);
+INSTANTIATE_TEST_SUITE_P(ByteFormats, MxByteLayoutGraphs, testing::Values(e4m3, e5m2, mxint8), layoutFormatName);
 
 INSTANTIATE_TEST_SUITE_P(PackedFormats, MxLayoutGraphs, testing::Values(fp4, fp6e2, fp6e3),
                          [](const testing::TestParamInfo<VkFormat> &info) {
