@@ -70,14 +70,19 @@ macro(mlel_generate_spv_library)
         list(APPEND SHORT_SPV_FILES "${NAME}")
     endforeach()
 
+    set(SPV_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/shaders_spv_inputs.txt")
+    string(JOIN "\n" SPV_MANIFEST_CONTENT ${SHORT_SPV_FILES})
+    file(CONFIGURE OUTPUT "${SPV_MANIFEST}" CONTENT "${SPV_MANIFEST_CONTENT}\n" @ONLY)
+
     set(REGISTRY "${CMAKE_CURRENT_BINARY_DIR}/shaders_spv.cpp")
     add_custom_command(
         OUTPUT "${REGISTRY}"
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/generate_spv_registry.cmake
             OUTPUT_FILE "${REGISTRY}"
-            INPUT_FILES ${SHORT_SPV_FILES}
+            INPUT_LIST_FILE "${SPV_MANIFEST}"
         DEPENDS
             ${CMAKE_CURRENT_SOURCE_DIR}/generate_spv_registry.cmake
+            "${SPV_MANIFEST}"
             ${SPV_FILES}
             mlel_generate_all_shaders
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
