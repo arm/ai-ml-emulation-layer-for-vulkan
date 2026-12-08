@@ -8,6 +8,10 @@
 
 #include "descriptor_binding.hpp"
 
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -73,6 +77,77 @@ TEST(TensorDescriptors, TensorBindingFlagsFollowAppendedBufferAlias) { // cppche
     EXPECT_EQ(substitutedFlags[0], flags[0]);
     EXPECT_EQ(substitutedFlags[1], expectedTensorFlags);
     EXPECT_EQ(flags[1], VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+}
+
+template <typename Handle> Handle fakeHandle(uintptr_t value) {
+    if constexpr (std::is_pointer_v<Handle>) {
+        return reinterpret_cast<Handle>(value);
+    } else {
+        return static_cast<Handle>(value);
+    }
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL instanceProc(VkInstance, const char *) { return nullptr; }
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice, const char *) { return nullptr; }
+
+TEST(TensorDescriptors, TranslatesAliasedImageArraysInOneBatch) {
+    using namespace mlsdk::el::layer;
+    const auto instance = std::make_shared<Instance>(VK_NULL_HANDLE, instanceProc, nullptr, nullptr, nullptr);
+    const auto physical = std::make_shared<PhysicalDevice>(instance, VK_NULL_HANDLE);
+    const Device device(physical, VK_NULL_HANDLE, instanceProc, deviceProc, nullptr);
+
+    const auto alias = VK_IMAGE_LAYOUT_TENSOR_ALIASING_ARM;
+    const auto readOnly = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const std::array<VkDescriptorImageInfo, 3> images{{
+        {fakeHandle<VkSampler>(1), fakeHandle<VkImageView>(4), alias},
+        {fakeHandle<VkSampler>(2), fakeHandle<VkImageView>(5), readOnly},
+        {fakeHandle<VkSampler>(3), fakeHandle<VkImageView>(6), alias},
+    }};
+    const auto set = fakeHandle<VkDescriptorSet>(7);
+    const uint32_t data = 0;
+    const VkWriteDescriptorSetInlineUniformBlock extension{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK,
+                                                           nullptr, sizeof(data), &data};
+    const std::array<VkWriteDescriptorSet, 4> inputs{{
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &extension, set, 2, 1, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &images[1],
+         nullptr, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 3, 4, 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+         images.data(), nullptr, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 4, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &images[1],
+         nullptr, nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 5, 0, 3, VK_DESCRIPTOR_TYPE_SAMPLER, images.data(),
+         nullptr, nullptr},
+    }};
+
+    const auto [writes, bufferInfos, imageInfos] = descriptor_binding::substituteTensorWriteDescriptorSet(
+        device, static_cast<uint32_t>(inputs.size()), inputs.data());
+    ASSERT_EQ(writes.size(), inputs.size());
+    ASSERT_NE(writes[0].pImageInfo, inputs[0].pImageInfo);
+    ASSERT_NE(writes[1].pImageInfo, inputs[1].pImageInfo);
+    EXPECT_EQ(writes[2].pImageInfo, inputs[2].pImageInfo);
+    EXPECT_EQ(writes[3].pImageInfo, inputs[3].pImageInfo);
+    for (size_t i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        const auto &write = writes[i];
+        const auto &input = inputs[i];
+        EXPECT_EQ(write.pNext, input.pNext);
+        EXPECT_EQ(write.dstSet, input.dstSet);
+        EXPECT_EQ(write.dstBinding, input.dstBinding);
+        EXPECT_EQ(write.dstArrayElement, input.dstArrayElement);
+        EXPECT_EQ(write.descriptorType, input.descriptorType);
+        ASSERT_EQ(write.descriptorCount, input.descriptorCount);
+        ASSERT_NE(write.pImageInfo, nullptr);
+        for (uint32_t j = 0; j < write.descriptorCount; ++j) {
+            const auto &original = input.pImageInfo[j];
+            const auto &translated = write.pImageInfo[j];
+            EXPECT_EQ(translated.imageLayout,
+                      original.imageLayout == alias ? VK_IMAGE_LAYOUT_GENERAL : original.imageLayout);
+            EXPECT_EQ(translated.sampler, original.sampler);
+            EXPECT_EQ(translated.imageView, original.imageView);
+        }
+    }
+    EXPECT_EQ(images[0].imageLayout, alias);
+    EXPECT_EQ(images[1].imageLayout, readOnly);
+    EXPECT_EQ(images[2].imageLayout, alias);
 }
 
 } // namespace
