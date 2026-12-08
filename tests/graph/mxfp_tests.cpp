@@ -601,8 +601,8 @@ TEST_F(MxGraphs, ReshapePreservesValuesAndScalesAcrossRanks) {
         SCOPED_TRACE(floatFormats.at(format).spirvType);
         const auto storage = utils::getFormatStorageBlock(format);
         const size_t blockBytes = 32 / storage.elementCount * storage.byteSize;
-        auto &input = tensor(format, {8, 32}, true, blockBytes);
-        auto &output = tensor(format, {2, 2, 64}, true, 2 * blockBytes);
+        auto &input = tensor(format, {8, 32}, true, static_cast<int64_t>(blockBytes));
+        auto &output = tensor(format, {2, 2, 64}, true, static_cast<int64_t>(2 * blockBytes));
         constexpr std::array<uint8_t, 8> scales{120, 126, 128, 134, 0, 255, 127, 129};
         const size_t valueBytes = scales.size() * blockBytes;
         for (size_t i = 0; i < valueBytes; ++i) {
@@ -1051,10 +1051,10 @@ TEST_P(MxLayoutGraphs, BlockScaledConcat) {
     constexpr size_t blockSize = 32;
     const auto storage = utils::getFormatStorageBlock(format);
     const size_t blockBytes = blockSize / storage.elementCount * storage.byteSize;
-    auto &head = tensor(format, {headRows, blockSize}, true, blockBytes);
+    auto &head = tensor(format, {headRows, blockSize}, true, static_cast<int64_t>(blockBytes));
     auto &tail = tensor(format, {rows - headRows, blockSize}, true);
     auto &right = tensor(format, {rows, blockSize}, true);
-    auto &output = tensor(format, {rows, 2 * blockSize}, true, 2 * blockBytes);
+    auto &output = tensor(format, {rows, 2 * blockSize}, true, static_cast<int64_t>(2 * blockBytes));
     uint8_t value = 1;
     uint8_t scale = 120;
     for (const auto *input : {&head, &tail, &right}) {
@@ -1110,8 +1110,8 @@ TEST_P(MxLayoutGraphs, BlockScaledReshape) {
     const size_t blockBytes = blockSize / storage.elementCount * storage.byteSize;
     const size_t valueBytes = blockCount * blockBytes;
     constexpr std::array<uint8_t, blockCount> scales{120, 126, 128, 134, 124, 132, 122, 130};
-    auto &input = tensor(format, {2, 1, 2, 2 * blockSize}, true, blockBytes);
-    auto &output = tensor(format, {blockCount, blockSize}, true, blockBytes);
+    auto &input = tensor(format, {2, 1, 2, 2 * blockSize}, true, static_cast<int64_t>(blockBytes));
+    auto &output = tensor(format, {blockCount, blockSize}, true, static_cast<int64_t>(blockBytes));
     for (size_t i = 0; i < valueBytes; ++i) {
         input.valueBlock(i / blockBytes)[i % blockBytes] = static_cast<uint8_t>(i);
         output.valueBlock(i / blockBytes)[i % blockBytes] = static_cast<uint8_t>(valueBytes - 1 - i);
@@ -1154,8 +1154,9 @@ TEST_P(MxLayoutGraphs, ResizeCopiesNearestValuesAndScales) {
     constexpr std::array<size_t, 4> sourceColumns{0, 1, 2, 2};
     const auto storage = utils::getFormatStorageBlock(format);
     const size_t blockBytes = 32 / storage.elementCount * storage.byteSize;
-    auto &input = tensor(format, {1, inputHeight, inputWidth, channels}, true, blockBytes);
-    auto &output = tensor(format, {1, sourceRows.size(), sourceColumns.size(), channels}, true, 2 * blockBytes);
+    auto &input = tensor(format, {1, inputHeight, inputWidth, channels}, true, static_cast<int64_t>(blockBytes));
+    auto &output = tensor(format, {1, sourceRows.size(), sourceColumns.size(), channels}, true,
+                          static_cast<int64_t>(2 * blockBytes));
     for (size_t block = 0; block < inputHeight * inputWidth * blocksPerPixel; ++block) {
         for (size_t byte = 0; byte < blockBytes; ++byte) {
             input.valueBlock(block)[byte] = static_cast<uint8_t>(1 + block * blockBytes + byte);
