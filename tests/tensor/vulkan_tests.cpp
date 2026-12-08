@@ -588,7 +588,9 @@ TEST_F(MLEmulationLayerGraphForVulkan, Tensors2QueriesReportCapabilities) {
     features.pNext = &tensors2;
     dispatch->vkGetPhysicalDeviceFeatures2(*physical, &features);
     EXPECT_FALSE(tensors2.tensorFlexibleStrides);
-    EXPECT_TRUE(tensors2.tensorBlockScaled);
+    const bool supported =
+        features.features.shaderInt64 && native.storageBuffer8BitAccess && native.bufferDeviceAddress;
+    EXPECT_EQ(tensors2.tensorBlockScaled, supported);
     const VkFormat graphFormats[] = {
         VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM,
         VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM,

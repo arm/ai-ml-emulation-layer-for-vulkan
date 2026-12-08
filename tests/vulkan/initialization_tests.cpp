@@ -338,17 +338,63 @@ TEST(MLEmulationLayerForVulkan, CheckTensorFeature) {
     auto features = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTensorFeaturesARM,
                                                 vk::PhysicalDeviceVulkan12Features>();
     const auto &tensorFeature = features.template get<vk::PhysicalDeviceTensorFeaturesARM>();
-    ASSERT_TRUE(tensorFeature.shaderTensorAccess) << "shaderTensorAccess not supported!";
+    const auto &nativeFeatures = features.get<vk::PhysicalDeviceVulkan12Features>();
+    const bool supportsTensors =
+        nativeFeatures.bufferDeviceAddress && features.get<vk::PhysicalDeviceFeatures2>().features.shaderInt64;
+    EXPECT_EQ(tensorFeature.tensors, supportsTensors);
+    EXPECT_EQ(tensorFeature.tensorNonPacked, supportsTensors);
+    EXPECT_EQ(tensorFeature.shaderTensorAccess, supportsTensors);
     EXPECT_EQ(tensorFeature.shaderStorageTensorArrayDynamicIndexing,
               features.get<vk::PhysicalDeviceFeatures2>().features.shaderUniformBufferArrayDynamicIndexing);
     EXPECT_EQ(tensorFeature.shaderStorageTensorArrayNonUniformIndexing,
               features.get<vk::PhysicalDeviceVulkan12Features>().shaderUniformBufferArrayNonUniformIndexing);
-    const auto &nativeFeatures = features.get<vk::PhysicalDeviceVulkan12Features>();
     auto updateAfterBind = nativeFeatures.descriptorBindingUniformBufferUpdateAfterBind;
 #ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
     updateAfterBind &= nativeFeatures.descriptorBindingStorageBufferUpdateAfterBind;
 #endif
     EXPECT_EQ(tensorFeature.descriptorBindingStorageTensorUpdateAfterBind, updateAfterBind);
+}
+
+TEST(MLEmulationLayerForVulkan, CheckGraphShaderModuleFeatures) {
+    vk::raii::Context ctx{};
+    auto instance = createInstance(ctx, {"VK_LAYER_ML_Graph_Emulation", "VK_LAYER_ML_Tensor_Emulation"},
+                                   {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME});
+    const auto physicalDevices = vk::raii::PhysicalDevices{instance};
+    ASSERT_FALSE(physicalDevices.empty());
+    for (const auto &physical : physicalDevices) {
+        const auto *dispatch = physical.getDispatcher();
+        for (const auto query : {dispatch->vkGetPhysicalDeviceFeatures2, dispatch->vkGetPhysicalDeviceFeatures2KHR}) {
+            ASSERT_NE(query, nullptr);
+            VkPhysicalDeviceVulkan12Features native{};
+            native.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &native, {}};
+            query(*physical, &features);
+            const bool supported = features.features.shaderInt64 && native.bufferDeviceAddress && native.shaderInt8 &&
+                                   native.storageBuffer8BitAccess;
+            const auto updateAfterBind = native.descriptorBindingUniformBufferUpdateAfterBind;
+            const auto shaderInt64 = features.features.shaderInt64;
+            EXPECT_EQ(features.pNext, &native);
+            EXPECT_EQ(native.pNext, nullptr);
+
+            VkPhysicalDeviceFeatures2 coreOnly{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, nullptr, {}};
+            query(*physical, &coreOnly);
+            EXPECT_EQ(coreOnly.features.shaderInt64, shaderInt64);
+            EXPECT_EQ(coreOnly.pNext, nullptr);
+
+            VkPhysicalDeviceDataGraphFeaturesARM graph{};
+            graph.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DATA_GRAPH_FEATURES_ARM;
+            graph.pNext = &native;
+            features.pNext = &graph;
+            query(*physical, &features);
+            EXPECT_TRUE(graph.dataGraph);
+            EXPECT_EQ(graph.dataGraphShaderModule, supported);
+            EXPECT_EQ(graph.dataGraphUpdateAfterBind, updateAfterBind);
+            EXPECT_EQ(features.features.shaderInt64, shaderInt64);
+            EXPECT_EQ(features.pNext, &graph);
+            EXPECT_EQ(graph.pNext, &native);
+            EXPECT_EQ(native.pNext, nullptr);
+        }
+    }
 }
 
 VKAPI_ATTR vk::Bool32 VKAPI_CALL collectFeatureValidationError(vk::DebugUtilsMessageSeverityFlagBitsEXT,

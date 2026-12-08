@@ -1201,10 +1201,16 @@ class GraphLayer : public VulkanLayerImpl {
         auto *pDataGraphFeatures = findTypeMutable<VkPhysicalDeviceDataGraphFeaturesARM>(
             pFeatures->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DATA_GRAPH_FEATURES_ARM);
         if (pDataGraphFeatures) {
+            VkPhysicalDeviceVulkan12Features native12{};
+            native12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            VkPhysicalDeviceFeatures2 nativeFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &native12, {}};
+            handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &nativeFeatures);
             pDataGraphFeatures->dataGraph = VK_TRUE;
-            pDataGraphFeatures->dataGraphUpdateAfterBind =
-                supportsDataGraphUpdateAfterBind(physicalDevice, handle) ? VK_TRUE : VK_FALSE;
-            pDataGraphFeatures->dataGraphShaderModule = VK_TRUE;
+            pDataGraphFeatures->dataGraphUpdateAfterBind = native12.descriptorBindingUniformBufferUpdateAfterBind;
+            // The advertised graph operations include 8-bit arithmetic and storage.
+            pDataGraphFeatures->dataGraphShaderModule = nativeFeatures.features.shaderInt64 &&
+                                                        native12.bufferDeviceAddress && native12.shaderInt8 &&
+                                                        native12.storageBuffer8BitAccess;
         }
         auto *pPipelineCreationCacheControlFeatures =
             findTypeMutable<VkPhysicalDevicePipelineCreationCacheControlFeatures>(
@@ -1219,19 +1225,6 @@ class GraphLayer : public VulkanLayerImpl {
         if (pDataGraphOpticalFlowFeatures) {
             pDataGraphOpticalFlowFeatures->dataGraphOpticalFlow = VK_TRUE;
         }
-    }
-
-    static bool supportsDataGraphUpdateAfterBind(VkPhysicalDevice physicalDevice,
-                                                 const std::shared_ptr<PhysicalDevice> &handle) {
-        VkPhysicalDeviceVulkan12Features vulkan12Features{};
-        vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-        VkPhysicalDeviceFeatures2 features2{};
-        features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        features2.pNext = &vulkan12Features;
-
-        handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &features2);
-
-        return vulkan12Features.descriptorBindingUniformBufferUpdateAfterBind == VK_TRUE;
     }
 
     static VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *createInfo,

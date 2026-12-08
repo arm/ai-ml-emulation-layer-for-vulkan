@@ -76,7 +76,12 @@ The graph layer currently reports the following behavior through standard query
 paths:
 
 - ``VkPhysicalDeviceDataGraphFeaturesARM.dataGraph`` is enabled.
-- ``VkPhysicalDeviceDataGraphFeaturesARM.dataGraphShaderModule`` is enabled.
+- ``VkPhysicalDeviceDataGraphFeaturesARM.dataGraphShaderModule`` is enabled
+  when the underlying device supports ``shaderInt64``, ``bufferDeviceAddress``,
+  ``shaderInt8``, and ``storageBuffer8BitAccess``. The layer requires the 8-bit
+  features for its currently advertised graph operations, including internal
+  intermediates. This conservative requirement also applies to graphs using
+  only 32-bit elements.
 - ``VkPhysicalDeviceDataGraphFeaturesARM.dataGraphUpdateAfterBind`` is enabled
   when the underlying device supports uniform-buffer update-after-bind.
 - ``VkPhysicalDeviceDataGraphOpticalFlowFeaturesARM.dataGraphOpticalFlow`` is

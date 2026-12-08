@@ -906,26 +906,31 @@ class TensorLayer : public VulkanLayerImpl {
             pFeatures->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSOR_FEATURES_ARM);
         handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, pFeatures);
 #ifdef VK_ARM_tensors2
-        if (auto *features = findTypeMutable<VkPhysicalDeviceTensors2FeaturesARM>(
-                pFeatures->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSORS_2_FEATURES_ARM)) {
-            features->tensorFlexibleStrides = VK_FALSE;
+        auto *pTensors2Features = findTypeMutable<VkPhysicalDeviceTensors2FeaturesARM>(
+            pFeatures->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TENSORS_2_FEATURES_ARM);
+#endif
+        // query buffer feature
+        VkPhysicalDeviceVulkan12Features queryVulkan12Feature{};
+        queryVulkan12Feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        VkPhysicalDeviceFeatures2 queryFeatures2{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &queryVulkan12Feature, {}};
+        handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &queryFeatures2);
+#ifdef VK_ARM_tensors2
+        if (pTensors2Features) {
+            pTensors2Features->tensorFlexibleStrides = VK_FALSE;
             // Assumption: block-scaled storage does not imply shader/graph support;
             // those uses require separately advertised tensor format features.
-            features->tensorBlockScaled = VK_TRUE;
+            // Plane copies only load/store bytes; offset arithmetic is 64-bit, so
+            // shaderInt8 is not required. Tensor descriptors use buffer device addresses.
+            pTensors2Features->tensorBlockScaled = queryFeatures2.features.shaderInt64 &&
+                                                   queryVulkan12Feature.storageBuffer8BitAccess &&
+                                                   queryVulkan12Feature.bufferDeviceAddress;
         }
 #endif
         if (pTensorFeatures) {
-            // query buffer feature
-            VkPhysicalDeviceVulkan12Features queryVulkan12Feature{};
-            queryVulkan12Feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-            queryVulkan12Feature.pNext = nullptr;
-            VkPhysicalDeviceFeatures2 queryFeatures2{};
-            queryFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-            queryFeatures2.pNext = &queryVulkan12Feature;
-            handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &queryFeatures2);
-
-            pTensorFeatures->tensorNonPacked = VK_TRUE;
-            pTensorFeatures->shaderTensorAccess = VK_TRUE;
+            pTensorFeatures->tensors = queryFeatures2.features.shaderInt64 && queryVulkan12Feature.bufferDeviceAddress;
+            pTensorFeatures->tensorNonPacked = pTensorFeatures->tensors;
+            pTensorFeatures->shaderTensorAccess = pTensorFeatures->tensors;
             pTensorFeatures->shaderStorageTensorArrayDynamicIndexing =
                 pFeatures->features.shaderUniformBufferArrayDynamicIndexing;
             pTensorFeatures->shaderStorageTensorArrayNonUniformIndexing =
@@ -937,7 +942,6 @@ class TensorLayer : public VulkanLayerImpl {
             pTensorFeatures->descriptorBindingStorageTensorUpdateAfterBind &=
                 queryVulkan12Feature.descriptorBindingStorageBufferUpdateAfterBind;
 #endif
-            pTensorFeatures->tensors = VK_TRUE;
         }
     }
 

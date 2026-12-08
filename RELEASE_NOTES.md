@@ -102,6 +102,7 @@
   timestamp commands.
 - Corrected tensor update-after-bind feature reporting and enabled the required
   native descriptor features when applications request tensor update-after-bind.
+- Report tensor and graph shader-module support from native prerequisites.
 - Fixed optical-flow descriptor handling to support dispatching a session multiple
   times with different descriptor sets before submission.
 - Report graph decoder exceptions as logged Vulkan® pipeline-creation errors
