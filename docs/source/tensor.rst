@@ -75,9 +75,10 @@ Feature And Property Model
 The tensor layer currently reports the following behavior through standard query
 paths:
 
-- ``VkPhysicalDeviceTensorFeaturesARM.tensorNonPacked`` is enabled.
-- ``VkPhysicalDeviceTensorFeaturesARM.shaderTensorAccess`` is enabled.
-- ``VkPhysicalDeviceTensorFeaturesARM.tensors`` is enabled.
+- ``VkPhysicalDeviceTensorFeaturesARM.tensors``, ``tensorNonPacked``, and
+  ``shaderTensorAccess`` are enabled when the underlying device supports
+  ``shaderInt64`` and ``bufferDeviceAddress``. Packed tensors can also require
+  compute copies when image aliasing changes their internal row pitches.
 - ``VkPhysicalDeviceTensorFeaturesARM.shaderStorageTensorArrayDynamicIndexing``
   follows the underlying uniform-buffer dynamic-indexing capability
   (``VkPhysicalDeviceFeatures.shaderUniformBufferArrayDynamicIndexing``).
