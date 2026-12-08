@@ -28,6 +28,8 @@
   weights, with one E8M0 scale per 32 input channels.
 - Fix premature overflow in `CONV2D` with FP16 accumulation when a scaled
   input or weight exceeds the FP16 range but its product fits.
+- Enable experimental FP8/E8M0 block-scaled `CONCAT`, `RESHAPE`, nearest
+  `RESIZE`, and scaled graph passthrough on Darwin.
 
 ### Tensor Support
 

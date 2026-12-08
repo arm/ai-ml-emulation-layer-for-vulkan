@@ -120,9 +120,6 @@ void validateMxLayoutPair(const TensorDescriptor &input, const TensorDescriptor 
     if (!supportedFormat) {
         throw std::invalid_argument("Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
     }
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-    throw std::invalid_argument("Block-scaled layout operations are unavailable in this Darwin build");
-#endif
 }
 
 void validateConcatSlice(const TensorDescriptor &input, const TensorDescriptor &output, uint32_t axis,
