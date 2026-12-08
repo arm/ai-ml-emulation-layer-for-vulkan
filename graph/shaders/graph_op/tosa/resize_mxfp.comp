@@ -1,0 +1,38 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+layout(local_size_x = %warpX%) in;
+
+layout(push_constant) uniform PushConstants {
+    int32_t scale[4];
+    int32_t offset[2];
+    int32_t border[2];
+    uint32_t mode;
+} pushConstants;
+
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { MxDescriptor outputMx; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
+
+uint nearest_index(uint outputIndex, int numerator, int denominator, int offset, int inputSize) {
+    int position = max(0, int(outputIndex) * denominator + offset);
+    int lower = position / numerator;
+    int remainder = position % numerator;
+    // The precise TOSA reference selects the upper index at an exact half pixel.
+    int nearest = lower + int(2 * remainder >= numerator);
+    return uint(min(nearest, inputSize - 1));
+}
+
+void main() {
+    uint outputIndex[6];
+    if (!tensor_plane_index(outputMx.values, 4u, mxfp_invocation_index(gl_WorkGroupSize.x), outputIndex)) {
+        return;
+    }
+    uint inputIndex[6] = outputIndex;
+    for (uint axis = 0u; axis < 2u; ++axis) {
+        inputIndex[axis + 1u] = nearest_index(outputIndex[axis + 1u], pushConstants.scale[2u * axis],
+            pushConstants.scale[2u * axis + 1u], pushConstants.offset[axis], int(inputMx.values.dimensions[axis + 1u]));
+    }
+    copy_mxfp8(inputMx, outputMx, inputIndex, 4u, outputIndex, 4u);
+}

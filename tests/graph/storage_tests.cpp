@@ -241,6 +241,29 @@ void expectStorageOperation(std::shared_ptr<Device> &device, const std::vector<s
         << "actual=" << testing::PrintToString(actual) << ", expected=" << testing::PrintToString(expected);
 }
 
+TEST_P(TosaGraphTest, ResizeLegacyParameterTypes) {
+    if (std::strcmp(GetParam(), "TOSA.001000.1") == 0) {
+        GTEST_SKIP() << "TOSA 1.0 requires 32-bit integer RESIZE parameters";
+    }
+
+    constexpr auto format = vk::Format::eR32Sfloat;
+    const std::vector<int64_t> shape{1, 2, 2, 1};
+    const std::vector<float> values{-1.0f, 2.0f, 3.0f, 4.0f};
+    const auto input = storageTestTensor(device, format, shape, values);
+    for (const std::string type : {"%i16", "%f16", "%bf16", "%f32"}) {
+        SCOPED_TRACE(type);
+        const std::string constants =
+            "%resize_one = OpConstant " + type + " 1\n" + "%resize_zero = OpConstant " + type + " 0\n" +
+            "%scale_type = OpTypeTensorARM " + type + " %u1 %shape4\n" + "%offset_type = OpTypeTensorARM " + type +
+            " %u1 %shape2\n" +
+            "%scale = OpConstantComposite %scale_type %resize_one %resize_one %resize_one %resize_one\n" +
+            "%offset = OpConstantComposite %offset_type %resize_zero %resize_zero\n";
+        const auto graph = makeStorageConversionGraph("%f32", "%f32", 4, 4, false,
+                                                      "RESIZE %u1 %a %scale %offset %offset", constants, GetParam());
+        expectStorageOperation(device, {input}, format, shape, graph, values);
+    }
+}
+
 enum class StorageOperation { CastToFloat, Widen, Multiply, ArithmeticRightShift, Greater, Maximum };
 
 struct IntegerStorageCase {
