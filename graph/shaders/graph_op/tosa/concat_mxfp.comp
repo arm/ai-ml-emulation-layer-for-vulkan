@@ -22,5 +22,5 @@ void main() {
     }
     uint outputIndex[6] = inputIndex;
     outputIndex[pushConstants.axis] += pushConstants.offset;
-    copy_mxfp8(inputMx, outputMx, inputIndex, RANK, outputIndex, RANK);
+    copy_mxfp(inputMx, outputMx, inputIndex, RANK, outputIndex, RANK);
 }

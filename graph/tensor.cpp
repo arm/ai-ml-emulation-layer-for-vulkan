@@ -33,12 +33,6 @@ bool isSupportedBlockScaling(const TensorDescriptor::BlockScaling &scaling) {
            scaling.blockShape.size() == 1 && scaling.blockShape.front() == ocpMicroscalingBlockSize;
 }
 
-bool isByteMxFormat(VkFormat format) {
-    return format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
-           format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM ||
-           format == VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
-}
-
 } // namespace
 #endif
 
@@ -158,7 +152,7 @@ void TensorDescriptor::setBlockScaling(TensorDescriptor::BlockScaling scaling,
         throw std::invalid_argument("Block-scaled graph operations require bufferDeviceAddress support");
     }
     const bool supportedScaling = isSupportedBlockScaling(scaling);
-    if (scalePlane || (supportedScaling && isByteMxFormat(format))) {
+    if (scalePlane || (supportedScaling && utils::isMxValueFormat(format))) {
         if (!supportedScaling || dimensions.empty()) {
             throw std::invalid_argument("Block-scaled graph tensors require [32] blocks and rank 1 to 6");
         }
@@ -305,8 +299,8 @@ VkTensorDescriptionARM TensorDescriptor::getTensorDescription() const {
 
 #ifdef VK_ARM_tensors2
 VkTensorDescriptionARM TensorDescriptor::getScaleTensorDescription() const {
-    // Metadata can represent other block shapes; session storage currently supports byte-sized OCP blocks of 32.
-    if (!isBlockScaled(*this) || !isByteMxFormat(format)) {
+    // Metadata can represent other block shapes; session storage currently supports OCP blocks of 32.
+    if (!isBlockScaled(*this) || !utils::isMxValueFormat(format)) {
         throw std::invalid_argument("Unsupported block-scaled session tensor layout");
     }
     return VkTensorDescriptionARM{

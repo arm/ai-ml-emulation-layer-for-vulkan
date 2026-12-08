@@ -31,48 +31,6 @@ TEST(GraphExtInstContext, ReplicatedPatternExpansionRejectsNonDivisibleCounts) {
 }
 
 #ifdef VK_ARM_tensors2
-void expectScaledConcatRejection(VkFormat format, const char *diagnostic) {
-    auto loader = std::make_shared<vk::detail::DispatchLoaderDynamic>();
-    loader->vkGetPhysicalDeviceFeatures2 = [](VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
-        auto *addressFeatures = static_cast<VkPhysicalDeviceBufferDeviceAddressFeatures *>(features->pNext);
-        addressFeatures->bufferDeviceAddress = VK_TRUE;
-    };
-    loader->vkGetPhysicalDeviceProperties = [](VkPhysicalDevice, VkPhysicalDeviceProperties *properties) {
-        *properties = {};
-    };
-    loader->vkCreateDescriptorSetLayout = [](VkDevice, const VkDescriptorSetLayoutCreateInfo *,
-                                             const VkAllocationCallbacks *,
-                                             VkDescriptorSetLayout *) { return VK_ERROR_INITIALIZATION_FAILED; };
-    auto cache = std::make_shared<mlsdk::el::compute::PipelineCache>(nullptr, 0, VK_NULL_HANDLE);
-    mlsdk::el::compute::graph_op::GraphPipeline pipeline(loader, VK_NULL_HANDLE, VK_NULL_HANDLE, cache);
-    const auto makeScaledTensor = [&pipeline, format] {
-        auto tensor = pipeline.makeTensor(format, {32});
-        const int64_t scaleCount = 1;
-        auto scalePlane = tensor->getTensorDescription();
-        scalePlane.format = VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM;
-        scalePlane.pDimensions = &scaleCount;
-        tensor->setBlockScaling({scalePlane.format, {32}}, &scalePlane);
-        return tensor;
-    };
-    const auto input = makeScaledTensor();
-    const auto output = makeScaledTensor();
-    try {
-        pipeline.makeConcat({input}, output, 0, "");
-        FAIL() << "Expected block-scaled CONCAT to be rejected";
-    } catch (const std::invalid_argument &error) {
-        EXPECT_STREQ(error.what(), diagnostic);
-    }
-}
-
-TEST(GraphExtInstContext, RejectsPackedScaledConcatBeforePipelineCreation) {
-    for (const auto format : {VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM,
-                              VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM,
-                              VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM}) {
-        SCOPED_TRACE(format);
-        expectScaledConcatRejection(format, "Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
-    }
-}
-
 TEST(GraphExtInstContext, RetainsAndValidatesScaledTensorMetadata) {
     const std::string source = R"(
 OpCapability Shader

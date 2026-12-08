@@ -19,5 +19,5 @@ void main() {
         !tensor_plane_index(outputMx.values, RANK_OUT, linearIndex, outputIndex)) {
         return;
     }
-    copy_mxfp8(inputMx, outputMx, inputIndex, RANK_IN, outputIndex, RANK_OUT);
+    copy_mxfp(inputMx, outputMx, inputIndex, RANK_IN, outputIndex, RANK_OUT);
 }

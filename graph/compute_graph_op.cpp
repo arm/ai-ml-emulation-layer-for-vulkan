@@ -46,11 +46,6 @@ const ArithmeticTypeInfo *getTosaArithmeticTypeInfo(VkFormat format, IntegerInte
     return getArithmeticTypeInfo(type);
 }
 
-bool isFp8ValueFormat(VkFormat format) {
-    return format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM ||
-           format == VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM;
-}
-
 std::string getMxOperandShaderType(VkFormat format, bool scaled) {
     const auto *storage = getFormatInfo(format);
     const auto encoding = storage->encoding;
@@ -112,13 +107,8 @@ void validateMxLayoutPair(const TensorDescriptor &input, const TensorDescriptor 
     if (!inputScaled || !outputScaled || input.getFormat() != output.getFormat()) {
         throw std::invalid_argument("MX layout operations require matching scaled input and output formats");
     }
-    // These shared layout shaders address one byte per value; packed FP4/FP6 need different accesses.
-    bool supportedFormat = isFp8ValueFormat(input.getFormat());
-#ifdef VK_ARM_tensors2
-    supportedFormat = supportedFormat || input.getFormat() == VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM;
-#endif
-    if (!supportedFormat) {
-        throw std::invalid_argument("Block-scaled layout operations require FP8 E4M3, E5M2 or MXINT8 values");
+    if (!isMxValueFormat(input.getFormat())) {
+        throw std::invalid_argument("Block-scaled layout operations require FP4, FP6, FP8 or MXINT8 values");
     }
 }
 
@@ -150,17 +140,17 @@ void validateResize(const TensorDescriptor &input, const TensorDescriptor &outpu
     if (!input.getBlockScaling()) {
         return;
     }
-    if (!isFp8ValueFormat(input.getFormat())) {
-        throw std::invalid_argument("Block-scaled RESIZE requires FP8 E4M3 or E5M2 values");
+    if (getFormatInfo(input.getFormat())->encoding == ScalarType::MxInt8) {
+        throw std::invalid_argument("Block-scaled RESIZE requires FP4, FP6 or FP8 values");
     }
     const auto &inputShape = input.getDimensions();
     const auto &outputShape = output.getDimensions();
     if (mode != 1 || inputShape.size() != 4 || outputShape.size() != 4 || inputShape[0] != outputShape[0] ||
         inputShape[3] != outputShape[3]) {
-        throw std::invalid_argument("MXFP8 RESIZE requires nearest mode and matching NHWC batch/channel dimensions");
+        throw std::invalid_argument("MXFP RESIZE requires nearest mode and matching NHWC batch/channel dimensions");
     }
     if (inputShape.back() % ocpMicroscalingBlockSize != 0) {
-        throw std::invalid_argument("MXFP8 RESIZE requires channel dimensions to be multiples of 32");
+        throw std::invalid_argument("MXFP RESIZE requires channel dimensions to be multiples of 32");
     }
     for (size_t axis = 0; axis < 2; ++axis) {
         const int64_t numerator = scale[2 * axis];
@@ -170,11 +160,11 @@ void validateResize(const TensorDescriptor &input, const TensorDescriptor &outpu
         if (numerator <= 0 || numerator > 2048 || denominator <= 0 || denominator >= 16 * numerator ||
             start < -numerator || start >= 16 * numerator || end < -16 * numerator || end >= numerator ||
             inputShape[axis + 1] >= 16384 || outputShape[axis + 1] >= 16384) {
-            throw std::invalid_argument("Invalid MXFP8 RESIZE scale, offset, border or spatial dimensions");
+            throw std::invalid_argument("Invalid MXFP RESIZE scale, offset, border or spatial dimensions");
         }
         const int64_t scaledSize = ((inputShape[axis + 1] - 1) * numerator) - start + end;
         if (scaledSize % denominator != 0 || outputShape[axis + 1] != scaledSize / denominator + 1) {
-            throw std::invalid_argument("MXFP8 RESIZE output shape does not match scale, offset and border");
+            throw std::invalid_argument("MXFP RESIZE output shape does not match scale, offset and border");
         }
     }
 }

@@ -85,18 +85,26 @@ size_t getTensorSize(const VkTensorDescriptionARM &description) {
     return getElementCount({description.dimensionCount, description.pDimensions}) / block.elementCount * block.byteSize;
 }
 
-#ifdef VK_ARM_tensors2
-void deriveBlockScaledStrides(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales,
-                              std::vector<int64_t> &valueStrides, std::vector<int64_t> &scaleStrides) {
-    switch (values.format) {
+bool isMxValueFormat(VkFormat format) {
+    switch (format) {
     case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM:
     case VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E5M2_ARM:
+#ifdef VK_ARM_tensors2
     case VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM:
     case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E2M3_ARM:
     case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT6E3M2_ARM:
     case VK_FORMAT_OCPMXFP_32_SFLOAT_BLOCK_FPENCODING_FLOAT4E2M1_ARM:
-        break;
+#endif
+        return true;
     default:
+        return false;
+    }
+}
+
+#ifdef VK_ARM_tensors2
+void deriveBlockScaledStrides(const VkTensorDescriptionARM &values, const VkTensorDescriptionARM &scales,
+                              std::vector<int64_t> &valueStrides, std::vector<int64_t> &scaleStrides) {
+    if (!isMxValueFormat(values.format)) {
         throw std::invalid_argument("Unsupported block-scaled value format.");
     }
     const auto rank = values.dimensionCount;

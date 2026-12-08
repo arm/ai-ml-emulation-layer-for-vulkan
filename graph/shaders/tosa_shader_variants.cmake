@@ -221,7 +221,6 @@ list(REMOVE_DUPLICATES SPV_FILES)
 get_property(TOSA_CASES DIRECTORY PROPERTY MLEL_TOSA_SHADER_CASES)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tosa_shader_cases.hpp.inc" CONTENT "${TOSA_CASES}" @ONLY)
 
-# Layout operations copy raw value/scale pairs for byte-sized MX encodings.
 foreach(OPERATION IN ITEMS concat reshape resize)
     if(TARGET mlel_generate_shader_${OPERATION}_mxfp.comp)
         set(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${OPERATION}_mxfp.spv")

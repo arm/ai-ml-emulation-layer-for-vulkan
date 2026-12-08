@@ -29,7 +29,7 @@ void main() {
     }
     float value;
 #if %scaled%
-    copy_mxfp8(inputMx, outputMx, index, RANK);
+    copy_mxfp(inputMx, outputMx, index, RANK, index, RANK);
     value = read_mx8(inputMx, index, RANK, %in_t_type%);
 #else
     uint8_t raw = read_plane_byte(inputPlane, index, RANK);

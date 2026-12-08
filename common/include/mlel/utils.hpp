@@ -52,6 +52,7 @@ struct FormatStorageBlock {
 };
 
 FormatStorageBlock getFormatStorageBlock(VkFormat format);
+bool isMxValueFormat(VkFormat format);
 
 /// Returns the tensor payload size in bytes.
 size_t getTensorSize(const VkTensorDescriptionARM &description);

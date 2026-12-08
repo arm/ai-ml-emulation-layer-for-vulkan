@@ -207,9 +207,8 @@ uint64_t mxfp_invocation_index(uint workGroupSizeX) {
            uint64_t(gl_GlobalInvocationID.y) * uint64_t(gl_NumWorkGroups.x) * uint64_t(workGroupSizeX);
 }
 
-void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint srcIndex[6], uint srcRank,
-                uint dstIndex[6], uint dstRank) {
-    write_plane_byte(dst.values, dstIndex, dstRank, read_plane_byte(src.values, srcIndex, srcRank));
+void copy_mxfp(MxDescriptor src, MxDescriptor dst, uint srcIndex[6], uint srcRank,
+               uint dstIndex[6], uint dstRank) {
     // Every operation using this helper preserves complete innermost blocks.
     // One invocation writes each output scale, avoiding overlapping byte writes.
     if (dstIndex[dstRank - 1u] % 32u == 0u) {
@@ -220,8 +219,18 @@ void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint srcIndex[6], uint srcRa
         write_plane_byte(dst.scales, dstScaleIndex, dstRank,
                           read_plane_byte(src.scales, srcScaleIndex, srcRank));
     }
-}
 
-void copy_mxfp8(MxDescriptor src, MxDescriptor dst, uint index[6], uint rank) {
-    copy_mxfp8(src, dst, index, rank, index, rank);
+    // The packed innermost stride covers 32 values. Each active lane copies one storage byte.
+    uint stride = uint(src.values.strides[srcRank - 1u]);
+    if (stride > 1u) {
+        uint lane = srcIndex[srcRank - 1u] % 32u;
+        if (lane >= stride) {
+            return;
+        }
+        srcIndex[srcRank - 1u] /= 32u;
+        dstIndex[dstRank - 1u] /= 32u;
+        src.values.address += lane;
+        dst.values.address += lane;
+    }
+    write_plane_byte(dst.values, dstIndex, dstRank, read_plane_byte(src.values, srcIndex, srcRank));
 }
