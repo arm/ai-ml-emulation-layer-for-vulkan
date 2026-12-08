@@ -584,8 +584,8 @@ block-scaled types.
 
 The experimental import also supports block-scaled
 `CONCAT` and `RESHAPE` with FP4, FP6, FP8 or MXINT8 values and E8M0 scales.
-Nearest `RESIZE` supports FP4, FP6 and FP8 values with E8M0 scales. Inputs
-and outputs must use the same value format, with complete blocks of 32 values
+Nearest `RESIZE` supports the same formats. Inputs and outputs must use the
+same value format, with complete blocks of 32 values
 along the innermost dimension and matching value/scale planes.
 These operations preserve the raw values and their source scales.
 
