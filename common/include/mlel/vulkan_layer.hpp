@@ -236,6 +236,14 @@ class Loader {
         loader->vkGetPhysicalDeviceFormatProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties2>(
             _gipr(_instance, "vkGetPhysicalDeviceFormatProperties2"));
 
+        loader->vkGetPhysicalDeviceImageFormatProperties =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties>(
+                _gipr(_instance, "vkGetPhysicalDeviceImageFormatProperties"));
+
+        loader->vkGetPhysicalDeviceImageFormatProperties2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+                _gipr(_instance, "vkGetPhysicalDeviceImageFormatProperties2"));
+
         loader->vkGetPhysicalDeviceToolPropertiesEXT = reinterpret_cast<PFN_vkGetPhysicalDeviceToolPropertiesEXT>(
             _gipr(_instance, "vkGetPhysicalDeviceToolPropertiesEXT"));
     }

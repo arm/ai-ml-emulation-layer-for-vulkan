@@ -87,6 +87,7 @@
 
 ### Bug Fixes
 
+- Remove TENSOR_ALIASING_BIT image usage from format property queries.
 - Translate every tensor-aliasing layout in image descriptor arrays during
   descriptor set updates and push descriptor commands.
 - Allow strided copies between tensors created with transfer-only usage.
