@@ -63,7 +63,8 @@ ShaderSelector formatSelector(SpirvBinary (*function)(const Cache &, Args...), s
 }
 
 uint32_t accumulatorType(const std::string &type) {
-    static const std::map<std::string, uint32_t> types{{"int", 1}, {"float16_t", 2}, {"float", 3}, {"int64_t", 4}};
+    static const std::map<std::string, uint32_t> types{
+        {"int", 1}, {"float16_t", 2}, {"float", 3}, {"int64_t", 4}, {"bfloat16_t", 5}};
     return types.at(type);
 }
 

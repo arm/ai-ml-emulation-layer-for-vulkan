@@ -3,18 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if TYPE_ACC == TYPE_HALF
-    #define PRODUCT_TO_ACC(value) encode_from_f32_rne(value, float16_t(0))
-#else
-    #define PRODUCT_TO_ACC(value) ACC_T(value)
-#endif
-
 #if TYPE_ACC == TYPE_INT64
     #define VEC4 i64vec4
 #elif TYPE_ACC == TYPE_INT32
     #define VEC4 ivec4
 #else
     #define VEC4 vec4
+#endif
+
+#if TYPE_ACC == TYPE_BFLOAT16
+    #define ACCUMULATE_PRODUCT(acc, product) round_to_precision(acc + round_to_precision(product, bfloat16_t(0)), bfloat16_t(0))
+#elif TYPE_ACC == TYPE_HALF
+    #define ACCUMULATE_PRODUCT(acc, product) (acc + encode_from_f32_rne(product, float16_t(0)))
+#else
+    #define ACCUMULATE_PRODUCT(acc, product) (acc + ACC_T(product))
 #endif
 
 layout(local_size_x = %warpX%, local_size_y = %warpY%, local_size_z = %warpZ%) in;
@@ -81,10 +83,10 @@ void main() {
                     VEC4 mul2 = outValue * outWeight2;
                     VEC4 mul3 = outValue * outWeight3;
                     for (uint idx = 0; idx < 4 && ic + idx < IC; ++idx) {
-                        acc[0] += PRODUCT_TO_ACC(mul0[idx]);
-                        acc[1] += PRODUCT_TO_ACC(mul1[idx]);
-                        acc[2] += PRODUCT_TO_ACC(mul2[idx]);
-                        acc[3] += PRODUCT_TO_ACC(mul3[idx]);
+                        acc[0] = ACCUMULATE_PRODUCT(acc[0], mul0[idx]);
+                        acc[1] = ACCUMULATE_PRODUCT(acc[1], mul1[idx]);
+                        acc[2] = ACCUMULATE_PRODUCT(acc[2], mul2[idx]);
+                        acc[3] = ACCUMULATE_PRODUCT(acc[3], mul3[idx]);
                     }
                 }
             }
