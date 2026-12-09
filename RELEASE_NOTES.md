@@ -17,6 +17,8 @@
   or both can use FP8/E8M0 `[32]` blocks.
   Enable `VMEL_ENABLE_TOSA_1X` and use matching draft Headers and Tools with
   the scaled-type optimizer fix.
+- Add the 55 unscaled floating-point `CONV2D` configurations introduced in
+  TOSA 1.1 when `VMEL_ENABLE_TOSA_1X` is enabled. These include BF16 accumulation.
 - Support FP16 and BF16 outputs with matching or FP32 accumulation, and extend
   block-scaled `CONV2D` and intermediate storage to MXINT8/E8M0 tensors.
   Each block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.

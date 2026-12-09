@@ -702,7 +702,7 @@ TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
         VkFormat input, weight, output;
         uint32_t accType, scaled;
     };
-    const std::array<Case, 11> cases{{
+    const std::array<Case, 15> cases{{
         {fp4, fp6e2, fp32, 3, 3},
         {fp6e2, fp16, fp16, 2, 1},
         {bf16, fp6e3, bf16, 5, 2},
@@ -713,6 +713,10 @@ TEST_F(MxGraphs, Conv2DOperandAndPrecisionCombinations) {
         {fp16, e4m3, fp16, 3, 2},
         {e4m3, e5m2, bf16, 5, 3},
         {bf16, e4m3, bf16, 3, 2},
+        {e4m3, e5m2, fp16, 2, 0},
+        {e5m2, fp16, fp16, 3, 0},
+        {e4m3, bf16, bf16, 3, 0},
+        {bf16, fp16, fp32, 3, 0},
         {fp32, fp32, fp32, 3, 0},
     }};
     for (const auto &test : cases) {
@@ -846,7 +850,7 @@ TEST_F(MxGraphs, Conv2DBfloat16StridedOutput) {
 }
 
 TEST_F(MxGraphs, Conv2DAccumulatorRounding) {
-    // Exercise this shader's per-add rounding with a large first product followed by 31 ones.
+    // Exercise per-add rounding with a large first product followed by 31 ones.
     struct Case {
         VkFormat format;
         uint32_t reducedAcc;
@@ -858,18 +862,39 @@ TEST_F(MxGraphs, Conv2DAccumulatorRounding) {
                           {VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM, 5, 0x5c, 256, 288}};
     for (const auto &test : cases) {
         auto &input = ones(test.format, {1, 1, 1, 32});
-        auto &weight = ones(e5m2, {1, 1, 1, 32}, {127});
-        weight.element<uint8_t>(0, 0) = test.firstWeightE5M2;
         auto &bias = tensor(test.format, {1});
         auto &output = tensor(test.format, {1, 1, 1, 1});
-        const Bindings bindings{&input, &weight, &bias, &output};
-        for (const auto acc : {test.reducedAcc, 3u}) {
-            SCOPED_TRACE(testing::Message() << "format " << test.format << ", accumulator " << acc);
-            ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, acc)));
-            EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), test.format),
-                      acc == test.reducedAcc ? test.reducedSum : test.fp32SumAtOutputPrecision);
+        for (const auto &scales : {std::vector<uint8_t>{}, std::vector<uint8_t>{127}}) {
+            auto &weight = ones(e5m2, {1, 1, 1, 32}, scales);
+            weight.element<uint8_t>(0, 0) = test.firstWeightE5M2;
+            const Bindings bindings{&input, &weight, &bias, &output};
+            for (const auto acc : {test.reducedAcc, 3u}) {
+                SCOPED_TRACE(testing::Message() << "format " << test.format << ", accumulator " << acc
+                                                << ", scaled weight " << !scales.empty());
+                ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, acc)));
+                EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), test.format),
+                          acc == test.reducedAcc ? test.reducedSum : test.fp32SumAtOutputPrecision);
+            }
         }
     }
+}
+
+TEST_F(MxGraphs, Conv2DUnscaledBfloat16ProductRounding) {
+    constexpr VkFormat bf16 = VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM;
+    auto &input = ones(bf16, {1, 1, 1, 2});
+    auto &weight = tensor(e5m2, {1, 1, 1, 2});
+    auto &bias = tensor(bf16, {1});
+    auto &output = tensor(bf16, {1, 1, 1, 1});
+    input.element<uint16_t>(0, 1) = 0x3f81; // 1 + 1/128
+    weight.element<uint8_t>(0, 0) = 0xbe;   // -1.5
+    weight.element<uint8_t>(0, 1) = 0x3e;   // +1.5
+    const Bindings bindings{&input, &weight, &bias, &output};
+
+    // The second product is 1.5 + 3/256. BF16 rounds it to 1.5 + 4/256 before cancellation.
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, 5)));
+    EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), bf16), 4.0f / 256);
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, graphSource(bindings, 3)));
+    EXPECT_EQ(utils::decodeReducedFloat(output.element<uint16_t>(0, 0), bf16), 3.0f / 256);
 }
 
 TEST_F(MxGraphs, Conv2DMultipliesScaledOperandsBeforeFp16Rounding) {
