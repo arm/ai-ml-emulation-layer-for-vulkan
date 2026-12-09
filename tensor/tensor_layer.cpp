@@ -166,6 +166,11 @@ class TensorLayer : public VulkanLayerImpl {
             {"vkGetPhysicalDeviceProperties2", PFN_vkVoidFunction(vkGetPhysicalDeviceProperties2)},
             {"vkGetPhysicalDeviceProperties2KHR", PFN_vkVoidFunction(vkGetPhysicalDeviceProperties2KHR)},
             {"vkGetPhysicalDeviceFormatProperties2", PFN_vkVoidFunction(vkGetPhysicalDeviceFormatProperties2)},
+            {"vkGetPhysicalDeviceImageFormatProperties", PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties)},
+            {"vkGetPhysicalDeviceImageFormatProperties2",
+             PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties2)},
+            {"vkGetPhysicalDeviceImageFormatProperties2KHR",
+             PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties2KHR)},
             {"vkGetPhysicalDeviceFeatures2", PFN_vkVoidFunction(vkGetPhysicalDeviceFeatures2)},
             {"vkGetPhysicalDeviceFeatures2KHR", PFN_vkVoidFunction(vkGetPhysicalDeviceFeatures2KHR)},
             {"vkGetPhysicalDeviceExternalTensorPropertiesARM",
@@ -189,6 +194,11 @@ class TensorLayer : public VulkanLayerImpl {
             {"vkGetPhysicalDeviceProperties2", PFN_vkVoidFunction(vkGetPhysicalDeviceProperties2)},
             {"vkGetPhysicalDeviceProperties2KHR", PFN_vkVoidFunction(vkGetPhysicalDeviceProperties2KHR)},
             {"vkGetPhysicalDeviceFormatProperties2", PFN_vkVoidFunction(vkGetPhysicalDeviceFormatProperties2)},
+            {"vkGetPhysicalDeviceImageFormatProperties", PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties)},
+            {"vkGetPhysicalDeviceImageFormatProperties2",
+             PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties2)},
+            {"vkGetPhysicalDeviceImageFormatProperties2KHR",
+             PFN_vkVoidFunction(vkGetPhysicalDeviceImageFormatProperties2KHR)},
             {"vkGetPhysicalDeviceFeatures2", PFN_vkVoidFunction(vkGetPhysicalDeviceFeatures2)},
             {"vkGetPhysicalDeviceFeatures2KHR", PFN_vkVoidFunction(vkGetPhysicalDeviceFeatures2KHR)},
             {"vkGetPhysicalDeviceExternalTensorPropertiesARM",
@@ -864,6 +874,39 @@ class TensorLayer : public VulkanLayerImpl {
             memoryAliasing.removeAliasingMemory(memory);
         }
         handle->loader->vkFreeMemory(device, memory, pAllocator);
+    }
+
+    static VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties(
+        VkPhysicalDevice physicalDevice, VkFormat format, VkImageType type, VkImageTiling tiling,
+        VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties *pImageFormatProperties) {
+        auto handle = VulkanLayerImpl::getHandle(physicalDevice);
+        if (usage & VK_IMAGE_USAGE_TENSOR_ALIASING_BIT_ARM) {
+            usage ^= VK_IMAGE_USAGE_TENSOR_ALIASING_BIT_ARM;
+            tiling = VK_IMAGE_TILING_LINEAR;
+        }
+        return handle->loader->vkGetPhysicalDeviceImageFormatProperties(physicalDevice, format, type, tiling, usage,
+                                                                        flags, pImageFormatProperties);
+    }
+
+    static VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(
+        VkPhysicalDevice physicalDevice, const VkPhysicalDeviceImageFormatInfo2 *pImageFormatInfo,
+        VkImageFormatProperties2 *pImageFormatProperties) {
+        auto handle = VulkanLayerImpl::getHandle(physicalDevice);
+        if (pImageFormatInfo && pImageFormatInfo->usage & VK_IMAGE_USAGE_TENSOR_ALIASING_BIT_ARM) {
+            auto info = *pImageFormatInfo;
+            info.usage ^= VK_IMAGE_USAGE_TENSOR_ALIASING_BIT_ARM;
+            info.tiling = VK_IMAGE_TILING_LINEAR;
+            return handle->loader->vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, &info,
+                                                                             pImageFormatProperties);
+        }
+        return handle->loader->vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, pImageFormatInfo,
+                                                                         pImageFormatProperties);
+    }
+
+    static VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2KHR(
+        VkPhysicalDevice physicalDevice, const VkPhysicalDeviceImageFormatInfo2 *pImageFormatInfo,
+        VkImageFormatProperties2 *pImageFormatProperties) {
+        return vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, pImageFormatInfo, pImageFormatProperties);
     }
 
     static void VKAPI_CALL vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice, VkFormat format,
