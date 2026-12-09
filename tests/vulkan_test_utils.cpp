@@ -5,9 +5,9 @@
  */
 
 #include "vulkan_test_utils.hpp"
+#include "glsl_compiler.hpp"
 #include "mlel/pipeline.hpp"
 #include "mlel/tensor.hpp"
-#include "mlel/utils.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>

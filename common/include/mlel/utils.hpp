@@ -57,8 +57,6 @@ void deriveBlockScaledStrides(const VkTensorDescriptionARM &values, const VkTens
                               std::vector<int64_t> &valueStrides, std::vector<int64_t> &scaleStrides);
 #endif
 
-std::vector<uint32_t> glslToSpirv(const std::string &glsl);
-
 // Decode FP8, FP16, and BF16 payloads, including subnormals and special values.
 float decodeReducedFloat(uint32_t rawValue, VkFormat format);
 

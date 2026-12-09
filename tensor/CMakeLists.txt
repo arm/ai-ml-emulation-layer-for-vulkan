@@ -14,6 +14,7 @@ target_compile_options(MLELTensor PRIVATE ${VMEL_COMPILE_OPTIONS})
 mlel_enable_coverage(MLELTensor)
 
 target_sources(MLELTensor PRIVATE
+    glsl_compiler.cpp
     spirv_tensor_access.cpp
     spirv_tensor_lowering.cpp
     tensor_arm.cpp
@@ -23,6 +24,11 @@ target_sources(MLELTensor PRIVATE
     tensor_view.cpp)
 
 target_link_libraries(MLELTensor PUBLIC VkLayer_Common)
+
+target_link_libraries(MLELTensor PRIVATE
+    glslang::glslang
+    glslang::glslang-default-resource-limits
+    glslang::SPIRV)
 
 target_include_directories(MLELTensor PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>

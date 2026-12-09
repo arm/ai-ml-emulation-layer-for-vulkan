@@ -73,6 +73,7 @@
 
 ### Build, Packaging & Dependencies
 
+- Reduced the Graph layer binary size by linking the runtime GLSL compiler only into the Tensor layer.
 - Removed the SPIRV-Cross build dependency, `--spirv-cross-path` build option,
   and `SPIRV_CROSS_PATH` CMake option.
 - Prefer dependency Vulkan® headers over installed headers on AppleClang so

@@ -22,7 +22,4 @@ target_link_libraries(mlelutilities PUBLIC
     VkLayer_Common
     Vulkan::Headers
     SPIRV-Tools
-    glslang::glslang
-    glslang::glslang-default-resource-limits
-    glslang::SPIRV
     ${CMAKE_DL_LIBS})
