@@ -411,6 +411,77 @@ OpGraphEndARM
         return source.str();
     }
 
+    static std::string castGraphSource(VkFormat ordinaryFormat, VkFormat mxFormat, bool inputScaled, uint32_t rows,
+                                       uint32_t columns) {
+        std::ostringstream source;
+        source << R"(
+OpCapability Shader
+OpCapability GraphARM
+OpCapability TensorsARM
+OpCapability TensorsBlockScaledARM
+OpCapability Float16
+OpCapability BFloat16TypeKHR
+OpCapability Float4EXT
+OpCapability Float6EXT
+OpCapability Float8EXT
+OpCapability Float8UnsignedE8M0EXT
+OpCapability MXInt8EXT
+OpExtension "SPV_KHR_bfloat16"
+OpExtension "SPV_ARM_graph"
+OpExtension "SPV_ARM_tensors"
+OpExtension "SPV_ARM_tensors_block_scaled"
+OpExtension "SPV_EXT_float8"
+OpExtension "SPV_EXT_ocp_microscaling_types"
+%tosa = OpExtInstImport "TOSA.1x.1"
+OpMemoryModel Logical GLSL450
+OpDecorate %input_var DescriptorSet 0
+OpDecorate %input_var Binding 0
+OpDecorate %output_var DescriptorSet 0
+OpDecorate %output_var Binding 1
+%u32 = OpTypeInt 32 0
+%u0 = OpConstant %u32 0
+%u1 = OpConstant %u32 1
+%u2 = OpConstant %u32 2
+%rows = OpConstant %u32 )"
+               << rows << R"(
+%columns = OpConstant %u32 )"
+               << columns << R"(
+%u32val = OpConstant %u32 32
+%f32 = OpTypeFloat 32
+%f16 = OpTypeFloat 16
+%bf16 = OpTypeFloat 16 BFloat16KHR
+%fp4 = OpTypeFloat 4 Float4E2M1EXT
+%fp6e2 = OpTypeFloat 6 Float6E2M3EXT
+%fp6e3 = OpTypeFloat 6 Float6E3M2EXT
+%e4 = OpTypeFloat 8 Float8E4M3EXT
+%e5 = OpTypeFloat 8 Float8E5M2EXT
+%e8 = OpTypeFloat 8 Float8UnsignedE8M0EXT
+%i8 = OpTypeFloat 8 MXInt8EXT
+%array1 = OpTypeArray %u32 %u1
+%array2 = OpTypeArray %u32 %u2
+%block = OpConstantComposite %array1 %u32val
+%shape = OpConstantComposite %array2 %rows %columns
+%mx_value = OpTypeTensorScaledBlockARM )"
+               << floatFormats.at(mxFormat).spirvType << R"( %e8 %block
+%type0 = OpTypeTensorARM )"
+               << (inputScaled ? "%mx_value" : floatFormats.at(ordinaryFormat).spirvType) << R"( %u2 %shape
+%type1 = OpTypeTensorARM )"
+               << (inputScaled ? floatFormats.at(ordinaryFormat).spirvType : "%mx_value") << R"( %u2 %shape
+%ptr0 = OpTypePointer UniformConstant %type0
+%ptr1 = OpTypePointer UniformConstant %type1
+%input_var = OpVariable %ptr0 UniformConstant
+%output_var = OpVariable %ptr1 UniformConstant
+%graph_type = OpTypeGraphARM 1 %type0 %type1
+OpGraphEntryPointARM %graph "main" %input_var %output_var
+%graph = OpGraphARM %graph_type
+%input = OpGraphInputARM %type0 %u0
+%result = OpExtInst %type1 %tosa CAST %input
+OpGraphSetOutputARM %result %u0
+OpGraphEndARM
+)";
+        return source.str();
+    }
+
     template <size_t N>
     void expectGraphEditRejected(const std::array<Operand *, N> &bindings, std::string source, const std::string &from,
                                  const std::string &to, const std::string &diagnostic = {}) {
@@ -765,6 +836,171 @@ TEST_F(MxGraphs, Conv2DBfloat16StridedOutput) {
         }
     }
 }
+
+TEST_F(MxGraphs, CastBlockScalesSpecialValuesAndPackedStrides) {
+    struct Case {
+        VkFormat format;
+        uint8_t unitScale;
+        float threshold;
+        float roundedThreshold;
+    };
+    const Case cases[] = {{fp4, 125, 7.0f, 8.0f},          {fp6e2, 125, 7.75f, 8.0f},
+                          {fp6e3, 123, 30.0f, 32.0f},      {e4m3, 119, 464.0f, 448.0f},
+                          {e5m2, 112, 61440.0f, 65536.0f}, {mxint8, 127, 1.9921875f, 2.0f}};
+    for (const auto &test : cases) {
+        SCOPED_TRACE(floatFormats.at(test.format).spirvType);
+        auto &input = tensor(VK_FORMAT_R32_SFLOAT, {8, 32}, false, 16);
+        auto &encoded = tensor(test.format, {8, 32}, true, 96);
+        auto &decoded = tensor(VK_FORMAT_R32_SFLOAT, {8, 32}, false, 32);
+        for (size_t lane = 0; lane < 32; ++lane) {
+            input.element<float>(0, lane) = 1.0f;
+            input.element<float>(0, 64 + lane) = lane % 2 ? -1.0f : 1.0f;
+            input.element<float>(0, 160 + lane) = test.threshold;
+            input.element<float>(0, 192 + lane) = std::numeric_limits<float>::denorm_min();
+            input.element<float>(0, 224 + lane) = std::ldexp(1.0f, -127);
+        }
+        input.element<float>(0, 96) = std::numeric_limits<float>::quiet_NaN();
+        input.element<float>(0, 128) = std::numeric_limits<float>::infinity();
+        for (const bool inputScaled : {false, true}) {
+            const std::array bindings{inputScaled ? &encoded : &input, inputScaled ? &decoded : &encoded};
+            ASSERT_NO_FATAL_FAILURE(
+                runGraph(bindings, castGraphSource(VK_FORMAT_R32_SFLOAT, test.format, inputScaled, 8, 32)));
+        }
+        EXPECT_EQ(encoded.element<uint8_t>(1, 0), test.unitScale);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 1), 0);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 2), test.unitScale);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 3), 255);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 4), 255);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 5), test.format == e4m3 ? 127 : 128);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 6), 0);
+        EXPECT_EQ(encoded.element<uint8_t>(1, 7), 0);
+        for (size_t lane = 0; lane < 32; ++lane) {
+            EXPECT_EQ(decoded.element<float>(0, lane), 1.0f);
+            EXPECT_EQ(decoded.element<float>(0, 32 + lane), 0.0f);
+            EXPECT_EQ(decoded.element<float>(0, 64 + lane), lane % 2 ? -1.0f : 1.0f);
+            EXPECT_TRUE(std::isnan(decoded.element<float>(0, 96 + lane)));
+            EXPECT_TRUE(std::isnan(decoded.element<float>(0, 128 + lane)));
+            EXPECT_EQ(decoded.element<float>(0, 160 + lane), test.roundedThreshold);
+            EXPECT_EQ(decoded.element<float>(0, 192 + lane), 0.0f);
+            // TOSA permits FP32 subnormal results to be flushed to zero.
+            const auto subnormal = decoded.element<float>(0, 224 + lane);
+            EXPECT_TRUE(subnormal == std::ldexp(1.0f, -127) || subnormal == 0.0f) << subnormal;
+        }
+        operands.clear();
+    }
+}
+
+struct CastFormatCase {
+    VkFormat ordinary;
+    VkFormat mx;
+    bool inputScaled;
+};
+
+class MxCastGraphs : public MxGraphs, public testing::WithParamInterface<CastFormatCase> {};
+
+TEST_P(MxCastGraphs, ConvertsIndependentBlocksAndPreservesPadding) {
+    const auto test = GetParam();
+    // Four blocks with maxima 0.5, 1, 2 and 4, including two blocks in each row.
+    // Use exact bit patterns for both operands so neither direction relies on
+    // a round trip or a production codec to supply its expected result.
+    auto &ordinary = tensor(test.ordinary, {2, 64}, false, 16);
+    auto &scaled = tensor(test.mx, {2, 64}, true, 96);
+    struct MxEncoding {
+        uint8_t unitScale;
+        uint8_t maximum;
+        uint8_t half;
+        unsigned width;
+    };
+    const std::map<VkFormat, MxEncoding> encodings{
+        {fp4, {125, 6, 4, 4}}, // At scale 2^-2, 1 and 0.5 encode as 4 and 2.
+        {fp6e2, {125, 24, 16, 6}},    {fp6e3, {123, 28, 24, 6}},  {e4m3, {119, 0x78, 0x70, 8}},
+        {e5m2, {112, 0x78, 0x74, 8}}, {mxint8, {127, 64, 32, 8}},
+    };
+    const auto encoding = encodings.at(test.mx);
+    const unsigned fractionBits = test.ordinary == VK_FORMAT_R32_SFLOAT                           ? 23u
+                                  : test.ordinary == VK_FORMAT_R16_SFLOAT                         ? 10u
+                                  : test.ordinary == VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM ? 7u
+                                  : test.ordinary == e4m3                                         ? 3u
+                                                                                                  : 2u;
+    const auto ordinaryBytes = utils::getFormatStorageBlock(test.ordinary).byteSize;
+    const size_t payloadBytes = 64 * encoding.width / 8;
+    constexpr uint8_t sentinel = 0xa5;
+    // Include the first row's padding, but do not assume trailing allocation padding.
+    std::vector<uint8_t> ordinaryExpected(size_t(ordinary.strides[0][0]) + 64 * ordinaryBytes, sentinel);
+    std::vector<uint8_t> valuesExpected(size_t(scaled.strides[0][0]) + payloadBytes, sentinel);
+    std::vector<uint8_t> scalesExpected(size_t(scaled.strides[1][0]) + 2, sentinel);
+    for (size_t row = 0; row < 2; ++row) {
+        std::fill_n(valuesExpected.data() + row * size_t(scaled.strides[0][0]), payloadBytes, uint8_t(0));
+        for (size_t block = 0; block < 2; ++block) {
+            const int power = int(row * 2 + block) - 1;
+            scalesExpected[row * size_t(scaled.strides[1][0]) + block] = uint8_t(int(encoding.unitScale) + power);
+            for (size_t lane = 0; lane < 32; ++lane) {
+                // Repeat +maximum, -maximum, +half, -half, +zero.
+                const size_t pattern = lane % 5;
+                const bool negative = pattern == 1 || pattern == 3;
+                uint32_t ordinaryBits = 0;
+                uint32_t mxBits = 0;
+                if (pattern != 4) {
+                    const int valuePower = power - (pattern >= 2 ? 1 : 0);
+                    ordinaryBits = uint32_t(int64_t(floatFormats.at(test.ordinary).oneBits) +
+                                            int64_t(valuePower) * (int64_t(1) << fractionBits));
+                    ordinaryBits |= uint32_t(negative) << (ordinaryBytes * 8 - 1);
+                    mxBits = pattern >= 2 ? encoding.half : encoding.maximum;
+                    if (negative) {
+                        mxBits = test.mx == mxint8 ? (256u - mxBits) : mxBits | (1u << (encoding.width - 1));
+                    }
+                }
+                const size_t element = block * 32 + lane;
+                std::memcpy(ordinaryExpected.data() + row * size_t(ordinary.strides[0][0]) + element * ordinaryBytes,
+                            &ordinaryBits, ordinaryBytes);
+                // Construct the reference payload bit by bit, independently of the shader's byte accumulator.
+                for (unsigned bit = 0; bit < encoding.width; ++bit) {
+                    const size_t position = element * encoding.width + bit;
+                    valuesExpected[row * size_t(scaled.strides[0][0]) + position / 8] |=
+                        uint8_t(((mxBits >> bit) & 1u) << (position % 8));
+                }
+            }
+        }
+    }
+    if (test.inputScaled) {
+        std::memcpy(scaled.mapped[0], valuesExpected.data(), valuesExpected.size());
+        std::memcpy(scaled.mapped[1], scalesExpected.data(), scalesExpected.size());
+        std::memset(ordinary.mapped[0], sentinel, ordinaryExpected.size());
+    } else {
+        std::memcpy(ordinary.mapped[0], ordinaryExpected.data(), ordinaryExpected.size());
+        std::memset(scaled.mapped[0], sentinel, valuesExpected.size());
+        std::memset(scaled.mapped[1], sentinel, scalesExpected.size());
+    }
+    const std::array bindings{test.inputScaled ? &scaled : &ordinary, test.inputScaled ? &ordinary : &scaled};
+    ASSERT_NO_FATAL_FAILURE(runGraph(bindings, castGraphSource(test.ordinary, test.mx, test.inputScaled, 2, 64)));
+    // Also ensure the source and padding bytes were preserved.
+    const auto expectBytes = [](const void *mapped, const std::vector<uint8_t> &expected) {
+        const auto *actual = static_cast<const uint8_t *>(mapped);
+        EXPECT_EQ(std::vector<uint8_t>(actual, actual + expected.size()), expected);
+    };
+    expectBytes(ordinary.mapped[0], ordinaryExpected);
+    expectBytes(scaled.mapped[0], valuesExpected);
+    expectBytes(scaled.mapped[1], scalesExpected);
+}
+
+INSTANTIATE_TEST_SUITE_P(Formats, MxCastGraphs, testing::ValuesIn([] {
+                             std::vector<CastFormatCase> cases;
+                             for (const auto ordinary :
+                                  {VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_SFLOAT_FPENCODING_BFLOAT16_ARM,
+                                   VK_FORMAT_R32_SFLOAT, e4m3, e5m2}) {
+                                 for (const auto mx : {fp4, fp6e2, fp6e3, e4m3, e5m2, mxint8}) {
+                                     for (const bool inputScaled : {false, true}) {
+                                         cases.push_back({ordinary, mx, inputScaled});
+                                     }
+                                 }
+                             }
+                             return cases;
+                         }()),
+                         [](const testing::TestParamInfo<CastFormatCase> &info) {
+                             return std::string(floatFormats.at(info.param.ordinary).spirvType + 1) + "_" +
+                                    (info.param.inputScaled ? "From_" : "To_") +
+                                    (floatFormats.at(info.param.mx).spirvType + 1);
+                         });
 
 TEST_F(MxGraphs, Conv2DAccumulatorRounding) {
     // Exercise per-add rounding with a large first product followed by 31 ones.

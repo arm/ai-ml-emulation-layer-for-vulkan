@@ -145,6 +145,105 @@ float decode_mx8(uint8_t raw, uint8_t scale, uint typeTag) {
     return decode_mxfp(raw, scale, typeTag);
 }
 
+// E8M0 scale selection follows TOSA 1.1 calc_block_scale.
+uint mx_block_scale(float maximum, uint typeTag) {
+    if (isnan(maximum) || isinf(maximum)) {
+        return 255u;
+    }
+    if (maximum == 0.0) {
+        return 0u;
+    }
+    // Threshold above the largest finite value at which rounding overflows.
+    float threshold = typeTag == TYPE_FLOAT4_E2M1 ? 7.0 :
+                      typeTag == TYPE_FLOAT6_E2M3 ? 7.75 :
+                      typeTag == TYPE_FLOAT6_E3M2 ? 30.0 :
+                      typeTag == TYPE_FLOAT8_E4M3 ? 464.0 :
+                      typeTag == TYPE_FLOAT8_E5M2 ? 61440.0 : 1.9921875;
+    uint bits = floatBitsToUint(maximum);
+    uint fraction = bits & 0x7fffffu;
+    int exponent = int(bits >> 23) - 127;
+    if (exponent == -127) {
+        int leading = findMSB(fraction);
+        exponent = leading - 149;
+        fraction = (fraction << uint(23 - leading)) & 0x7fffffu;
+    }
+    int thresholdExponent = int(floatBitsToUint(threshold) >> 23) - 127;
+    int scaleExponent = exponent - thresholdExponent;
+    float normalized = uintBitsToFloat((uint(thresholdExponent + 127) << 23) | fraction);
+    // E4M3's largest significand is even, so its upper tie rounds down.
+    if (typeTag == TYPE_FLOAT8_E4M3 ? normalized > threshold : normalized >= threshold) {
+        ++scaleExponent;
+    }
+    return uint(clamp(scaleExponent, -127, 127) + 127);
+}
+
+uint encode_mx_value(float value, uint typeTag) {
+    if (IS_FLOAT8(typeTag)) {
+        return uint(encode_float8_rne(value, typeTag));
+    }
+    if (typeTag == TYPE_MXINT8) {
+        return isnan(value) ? 0u : uint(int(clamp(roundEven(value * 64.0), -128.0, 127.0))) & 255u;
+    }
+    uint sign = (floatBitsToUint(value) >> 31) << (mx_value_width(typeTag) - 1u);
+    uint upper = (1u << (mx_value_width(typeTag) - 1u)) - 1u;
+    uint lower = 0u;
+    float magnitude = abs(value);
+    // FP4/FP6 finite encodings are monotonic. Search adjacent values, then RNE.
+    while (upper - lower > 1u) {
+        uint middle = (lower + upper) / 2u;
+        if (decode_mxfp(uint8_t(middle), uint8_t(127), typeTag) <= magnitude) {
+            lower = middle;
+        } else {
+            upper = middle;
+        }
+    }
+    float lo = decode_mxfp(uint8_t(lower), uint8_t(127), typeTag);
+    float hi = decode_mxfp(uint8_t(upper), uint8_t(127), typeTag);
+    float midpoint = (lo + hi) * 0.5;
+    uint rounded = magnitude > midpoint || (magnitude == midpoint && (lower & 1u) != 0u) ? upper : lower;
+    return sign | rounded;
+}
+
+// Write one complete block of 32 values along the innermost dimension.
+// index is the logical block start (aligned to 32), and rank must be nonzero.
+// The caller must give one invocation exclusive ownership of the entire block,
+// including its scale and packed bytes; no inter-invocation synchronization is used.
+void write_mx_block(MxDescriptor descriptor, uint index[6], uint rank, uint typeTag, float values[32]) {
+    float maximum = 0.0;
+    for (uint lane = 0u; lane < 32u; ++lane) {
+        maximum = isnan(values[lane]) ? values[lane] : (isnan(maximum) ? maximum : max(maximum, abs(values[lane])));
+    }
+    uint blockIndex[6] = index;
+    blockIndex[rank - 1u] /= 32u;
+    uint scale = mx_block_scale(maximum, typeTag);
+    write_plane_byte(descriptor.scales, blockIndex, rank, uint8_t(scale));
+    uint width = mx_value_width(typeTag);
+    uint packed = 0u;
+    uint packedBits = 0u;
+    uint byteIndex = 0u;
+    uint64_t blockOffset;
+    if (!tensor_plane_offset(descriptor.values, width == 8u ? index : blockIndex, rank, blockOffset)) {
+        return;
+    }
+    for (uint lane = 0u; lane < 32u; ++lane) {
+        float scaled = scale == 255u ? NAN : ldexp(values[lane], 127 - int(scale));
+        uint raw = encode_mx_value(scaled, typeTag);
+        if (width == 8u) {
+            write_plane_byte(descriptor.values, index, rank, uint8_t(raw));
+            ++index[rank - 1u];
+        } else {
+            // A single invocation owns the entire packed block, including shared bytes.
+            packed |= raw << packedBits;
+            packedBits += width;
+            if (packedBits >= 8u) {
+                TensorByte(descriptor.values.address + blockOffset + byteIndex++).value = uint8_t(packed);
+                packed >>= 8u;
+                packedBits -= 8u;
+            }
+        }
+    }
+}
+
 // Ordinary FP8 and BF16 operands use their backing plane for bitwise access.
 float read_plane_reduced(TensorPlane plane, uint index[6], uint rank, uint typeTag) {
     if (IS_FLOAT8(typeTag)) {

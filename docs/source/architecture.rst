@@ -241,8 +241,14 @@ use both imports, and each instruction selects its decoder by import ID.
 Block-scaled graph execution requires this option and matching draft Vulkan®
 Headers, SPIR-V™ Headers, and SPIRV-Tools with the block-scaled type support
 used by the graph optimizer. The experimental import accepts block-scaled
-``CONV2D``, ``CONCAT``, ``RESHAPE``, and nearest ``RESIZE``. Supported value
+``CONV2D``, ``CONCAT``, ``RESHAPE``, ``CAST``, and nearest ``RESIZE``. Supported value
 formats and platform requirements depend on the operator.
+
+``CAST`` converts in either direction between ordinary FP16, BF16, FP32 or
+FP8 (E4M3FN or E5M2) tensors and block-scaled FP4, FP6, FP8 or MXINT8 tensors
+with E8M0 scales. Input and output shapes must match, with rank at least one
+and an innermost dimension divisible by 32. Exactly one operand must be
+block-scaled; direct block-scaled-to-block-scaled casts are unsupported.
 
 Shader generation and selection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

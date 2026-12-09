@@ -306,21 +306,33 @@ TEST_P(ScaledSessionMemory, FailedLayoutCanBeRetriedAndSuccessfulLayoutIsCached)
     EXPECT_EQ(bindings[1].offset, 384u);
 }
 
+TEST_P(ScaledSessionMemory, RejectsBlockScaledToBlockScaledCast) {
+    const auto input = scaledTensor();
+    graph->makeInput(input);
+    for (const auto format :
+         {VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM, VK_FORMAT_R8_SFLOAT_FPENCODING_MXINT8_ARM}) {
+        const auto output = scaledTensor(format);
+        EXPECT_THROW(graph->makeCast(input, output, "CAST"), std::invalid_argument);
+    }
+}
+
 TEST_P(ScaledSessionMemory, ReusesBothPlanesOnlyAfterLastConsumer) {
     const auto external = [&] {
-        return std::make_shared<TensorDescriptor>(loader, VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                                  VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM,
-                                                  std::vector<int64_t>{64});
+        auto tensor = std::make_shared<TensorDescriptor>(loader, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                         VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM,
+                                                         std::vector<int64_t>{64}, std::vector<int64_t>{1});
+        tensor->setBlockScaling({VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, {32}});
+        return tensor;
     };
     // A -> B -> C. A and B overlap at B's producer; A and C do not overlap.
     const auto input = external();
     const auto output = external();
     const std::vector<std::shared_ptr<TensorDescriptor>> tensors{scaledTensor(), scaledTensor(), scaledTensor()};
     graph->makeInput(input);
-    graph->makeCast(input, tensors[0], "IDENTITY");
-    graph->makeCast(tensors[0], tensors[1], "IDENTITY");
-    graph->makeCast(tensors[1], tensors[2], "IDENTITY");
-    graph->makeCast(tensors[2], output, "IDENTITY");
+    graph->makeReshape(input, tensors[0], "IDENTITY");
+    graph->makeReshape(tensors[0], tensors[1], "IDENTITY");
+    graph->makeReshape(tensors[1], tensors[2], "IDENTITY");
+    graph->makeReshape(tensors[2], output, "IDENTITY");
     graph->makeOutput(output);
     auto allocation = planner();
     std::vector<DescriptorSetTensorBinding> tensorBindings;
@@ -350,9 +362,11 @@ TEST_P(ScaledSessionMemory, ReusesBothPlanesOnlyAfterLastConsumer) {
 
 TEST_P(ScaledSessionMemory, BranchKeepsBothPlanesAliveUntilFinalConsumer) {
     const auto external = [&] {
-        return std::make_shared<TensorDescriptor>(loader, VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                                  VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM,
-                                                  std::vector<int64_t>{64});
+        auto tensor = std::make_shared<TensorDescriptor>(loader, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                         VK_FORMAT_R8_SFLOAT_FPENCODING_FLOAT8E4M3_ARM,
+                                                         std::vector<int64_t>{64}, std::vector<int64_t>{1});
+        tensor->setBlockScaling({VK_FORMAT_R8_UFLOAT_FPENCODING_FLOAT8UNSIGNEDE8M0_ARM, {32}});
+        return tensor;
     };
     const auto input = external();
     const auto output = external();
@@ -362,16 +376,16 @@ TEST_P(ScaledSessionMemory, BranchKeepsBothPlanesAliveUntilFinalConsumer) {
     const auto next = scaledTensor();
     const auto last = scaledTensor();
     graph->makeInput(input);
-    graph->makeCast(input, a, "IDENTITY");
-    graph->makeCast(a, b, "IDENTITY");
-    graph->makeCast(b, c, "IDENTITY");
+    graph->makeReshape(input, a, "IDENTITY");
+    graph->makeReshape(a, b, "IDENTITY");
+    graph->makeReshape(b, c, "IDENTITY");
     // A's second consumer is later than C's producer, so C cannot overwrite A.
     const auto lateOutput = external();
-    graph->makeCast(a, lateOutput, "IDENTITY");
+    graph->makeReshape(a, lateOutput, "IDENTITY");
     graph->makeOutput(lateOutput);
-    graph->makeCast(c, next, "IDENTITY");
-    graph->makeCast(next, last, "IDENTITY");
-    graph->makeCast(last, output, "IDENTITY");
+    graph->makeReshape(c, next, "IDENTITY");
+    graph->makeReshape(next, last, "IDENTITY");
+    graph->makeReshape(last, output, "IDENTITY");
     graph->makeOutput(output);
     auto allocation = planner();
     std::vector<DescriptorSetTensorBinding> tensorBindings;
