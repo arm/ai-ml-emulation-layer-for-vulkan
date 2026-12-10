@@ -46,15 +46,13 @@ class MemoryAliasing {
 
     template <typename T> void removeAliasingResource(T resource) { resourceMap.erase(Resource(resource)); }
 
-    void removeAliasingMemory(const VkDeviceMemory &mem) {
-        std::vector<Resource> resourcesToRemove;
-        for (const auto &[resource, memory] : resourceMap) {
-            if (memory.deviceMemory == mem) {
-                resourcesToRemove.push_back(resource);
+    void removeAliasingMemory(const VkDeviceMemory &mem) noexcept {
+        for (auto it = resourceMap.begin(); it != resourceMap.end();) {
+            if (it->second.deviceMemory == mem) {
+                it = resourceMap.erase(it);
+            } else {
+                ++it;
             }
-        }
-        for (auto resource : resourcesToRemove) {
-            resourceMap.erase(resource);
         }
     }
 };
