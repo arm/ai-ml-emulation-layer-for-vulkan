@@ -15,7 +15,7 @@ top to bottom direction
 rectangle "Tensor view" as view
 rectangle "Metadata uniform buffer\n(address, dimensions, strides)" as metadata
 rectangle "Translated compute shader" as shader
-rectangle "Tensor data buffer\nElements in bound VkDeviceMemory" as data
+rectangle "Ordinary tensor data buffer\nElements in bound VkDeviceMemory" as data
 view --> metadata : descriptor
 metadata --> shader : locate elements
 shader --> data : loads and stores

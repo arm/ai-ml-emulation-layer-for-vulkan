@@ -32,10 +32,10 @@ processing handles the supported TOSA and Motion Engine instruction sets;
 optical flow has a distinct internal implementation behind the same graph API.
 The graph layer creates compute execution structures and records commands for
 graph dispatches. It requires ``VK_LAYER_ML_Tensor_Emulation`` and the
-``synchronization2`` feature. The current implementation also requires the
-underlying device to advertise ``VK_KHR_synchronization2``, even on Vulkan® 1.3
-devices. The layer checks for this extension and adds it to the forwarded
-device-extension list during device creation.
+underlying Vulkan® 1.3 device's ``synchronization2`` feature. Graph recording
+uses the core ``vkCmdPipelineBarrier2`` command. When the application enables
+``VK_ARM_data_graph_optical_flow``, the graph layer adds the underlying
+``VK_KHR_push_descriptor`` extension to the device creation request if needed.
 
 Neither layer converts framework models, such as PyTorch or TensorFlow models,
 or reads VGF containers. Conversion and container decoding happen before the
@@ -132,15 +132,15 @@ direct tensor compute and the graph layer's generated compute workloads.
 Buffer-backed tensor data
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Internally, ``TensorARM`` creates a ``VkBuffer``
-for the tensor elements. ``vkBindTensorMemoryARM`` binds that buffer to the
-supplied ``VkDeviceMemory`` and offset. A tensor view refers to this tensor and
-provides the descriptor representation used when binding it to a shader.
+For an ordinary tensor, ``TensorARM`` creates a ``VkBuffer`` for the tensor
+elements. ``vkBindTensorMemoryARM`` binds that buffer to the supplied
+``VkDeviceMemory`` and offset. A tensor view refers to this tensor and provides
+the descriptor representation used when binding it to a shader.
 
 .. uml:: puml/tensor-buffer-mapping.puml
    :align: center
-   :caption: Tensor metadata and element storage are separate buffers. Shader accesses use metadata to locate elements in the bound data memory.
-   :alt: A tensor view supplies a uniform metadata buffer containing address, dimensions and strides. The compute shader uses this metadata to read and write a separate tensor data buffer bound to device memory.
+   :caption: An ordinary tensor uses separate metadata and element buffers. Shader accesses use metadata to locate elements in the bound data memory.
+   :alt: An ordinary tensor view supplies a uniform metadata buffer containing address, dimensions and strides. The compute shader uses this metadata to read and write a separate tensor data buffer bound to device memory.
 
 Tensor descriptors are backed by small uniform buffers containing the tensor
 data address, dimensions, and strides. They describe the elements; the elements
@@ -155,6 +155,22 @@ do not take ownership of the element allocations. Passing a tensor between
 compute stages uses the bound data in place and does not imply a host copy per
 dispatch. Graph constants and intermediate tensor storage are described in
 :ref:`Pipeline and session state`.
+
+Experimental block-scaled tensors
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Builds using draft Vulkan® headers that define ``VK_ARM_tensors2`` expose
+experimental planar block-scaled storage through that extension and its
+``tensorBlockScaled`` feature. A scaled tensor has a values buffer and a
+scales buffer. The caller queries memory requirements and binds memory for
+each plane. A tensor view stores the address, dimensions, and strides of
+each plane in its metadata buffer.
+
+Tensor format queries for the E8M0 scale format advertise transfer source,
+transfer destination, and data-graph support. For supported block-scaled graph
+operators, the graph layer lowers scale accesses internally. That path also
+requires the experimental TOSA import described under
+:ref:`Experimental TOSA graph execution`.
 
 Tensor shader processing
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -214,6 +230,20 @@ The layer copies the metadata and constant data it needs into this internal
 state. The application follows the Vulkan® lifetime rules for its original
 objects and input structures.
 
+Experimental TOSA graph execution
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``VMEL_ENABLE_TOSA_1X`` is a CMake option that defaults to ``OFF``. Enabling
+it lets the graph layer accept experimental ``TOSA.1x.1`` imports alongside
+``TOSA.001000.1``. Both imports use the existing TOSA decoder. A module can
+use both imports, and each instruction selects its decoder by import ID.
+
+Block-scaled graph execution requires this option and matching draft Vulkan®
+Headers, SPIR-V™ Headers, and SPIRV-Tools with the block-scaled type support
+used by the graph optimizer. The experimental import accepts block-scaled
+``CONV2D``, ``CONCAT``, ``RESHAPE``, and nearest ``RESIZE``. Supported value
+formats and platform requirements depend on the operator.
+
 Shader generation and selection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -234,9 +264,10 @@ carries its graph kernel variants.
 At graph pipeline creation, each compute implementation selects an embedded
 variant through ``PipelineCache::lookup``, supplies applicable specialization
 constants, and retains push-constant data for later command recording. The
-lookup is an embedded shader registry;
-the Vulkan® pipeline cache handle is separately passed to compute pipeline
-creation. Runtime selection does not regenerate the graph's GLSL templates.
+lookup uses the embedded shader registry independently of the Vulkan® pipeline
+cache. The graph layer warns that it does not support an external graph
+pipeline cache. It forwards the supplied handle to the underlying compute
+pipeline creation calls where applicable.
 
 The selected binaries still contain tensor instructions. The tensor layer
 translates these as described in :ref:`Tensor shader processing`; compiling
@@ -297,6 +328,11 @@ A graph pipeline contains reusable compute state and constant tensors. Each
 creates its own intermediate tensor instances, descriptor sets, and memory
 planner. The pipeline describes the intermediates; the session instantiates
 their storage bindings.
+
+On the experimental block-scaled graph path, the pipeline initializes both
+planes of each scaled constant from the supplied values-first payload. The
+session plans memory for both planes of each scaled intermediate and binds
+them at their respective offsets within the transient allocation.
 
 .. uml:: puml/graph-state-ownership.puml
    :align: center
@@ -364,8 +400,13 @@ descriptor coordinates. A single graph resource may therefore feed multiple inte
 
 On first use for a graph pipeline and graph set, the layer creates the required
 external compute descriptor sets and resolves the tracked tensor views into
-them. These mappings are cached on the tracked application descriptor set by
-graph pipeline and set; subsequent descriptor writes update existing mappings.
+them. The layer caches these mappings on the tracked application descriptor
+set by graph pipeline and set. A tensor array write must refresh the cached
+compute bindings for every entry in the written range, starting at
+``dstArrayElement`` and spanning ``descriptorCount`` elements. The current graph
+layer tracks the full range but refreshes only its first cached entry after
+initial materialization. This implementation limitation can leave later entries
+stale after a multi-element write.
 Using update-after-bind descriptors with a graph pipeline requires the
 ``dataGraphUpdateAfterBind`` feature and the appropriate update-after-bind
 descriptor flags. Vulkan® resource lifetime and synchronization rules still
@@ -396,3 +437,20 @@ The application controls submission, completion, and synchronization with
 uploads, downloads, and other rendering or compute work. Internal graph
 barriers handle the emulated operations' dependencies and do not establish
 all dependencies with surrounding application work.
+
+Set ``VMEL_GRAPH_PROFILING=1`` to record per-pipeline timestamps for internal
+compute dispatches on a queue family with timestamp support. The graph layer
+collects completed samples at fence or idle synchronization points and when
+queried through the graph pipeline property, which returns timing data as JSON.
+
+Queue submission normally remains asynchronous, but profiling can introduce
+host waits. When a profiled command buffer is resubmitted and earlier timestamp
+results are still unavailable, the layer calls ``vkQueueWaitIdle`` on the queues
+of those earlier submissions before forwarding the new submission. It collects
+those results before the recorded timestamp-query slots are reused.
+
+Querying the layer-private graph-profiling property through
+``vkGetDataGraphPipelinePropertiesARM`` calls ``vkDeviceWaitIdle`` before
+collecting results. This device-wide wait can also block on unrelated work on
+the same device. Profiling can therefore stall host progress even when the
+application does not explicitly request a queue or device idle wait.

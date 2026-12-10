@@ -9,13 +9,16 @@ Relationship To Other ML Extensions
 -----------------------------------
 
 - The graph layer requires ``VK_ARM_tensors``.
-- The graph layer also requires ``VK_KHR_synchronization2``.
+- The graph layer uses the underlying Vulkan® 1.3 device's
+  ``synchronization2`` feature.
 - Tensor objects and tensor views used by graph pipelines come from the tensor
   layer.
 - ``VK_ARM_data_graph_instruction_set_tosa`` extends the core graph path for
-  ``TOSA.001000.1`` workloads.
+  ``TOSA.001000.1`` workloads. See :doc:`architecture` for the opt-in
+  experimental ``TOSA.1x.1`` path.
 - ``VK_ARM_data_graph_optical_flow`` extends the core graph path for
-  optical-flow queries and optical-flow pipeline nodes.
+  optical-flow queries and optical-flow pipeline nodes. Enabling it requires
+  ``VK_KHR_push_descriptor`` in the underlying implementation.
 - ``Arm.MotionEngine.100`` is handled by the graph SPIR-V™ pass and dispatched
   through the same graph pipeline creation and execution flow.
 
