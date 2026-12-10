@@ -56,10 +56,13 @@ call chain. Applications use the same Vulkan® commands and structures as they
 would with native extension support; enabling emulation does not change how
 they call those APIs.
 
-.. uml:: puml/emulation-layer-context.puml
+.. figure:: assets/diagrams/emulation-layer-context.svg
+   :name: emu-emulation-layer-context
    :align: center
-   :caption: Graph emulation uses tensor emulation below it. Calls can also reach tensor emulation or the underlying implementation directly.
    :alt: An application calls the Vulkan® loader. A stack shows graph emulation above tensor emulation and the underlying implementation. Additional paths connect the loader to tensor emulation and the underlying implementation directly, bypassing layer handling where appropriate.
+   :width: 696px
+
+   Graph emulation uses tensor emulation; other calls can bypass layer handling.
 
 Enable the graph layer before the tensor layer when both are used. In this
 order, tensor API calls made by graph emulation reach tensor emulation below
@@ -137,10 +140,13 @@ elements. ``vkBindTensorMemoryARM`` binds that buffer to the supplied
 ``VkDeviceMemory`` and offset. A tensor view refers to this tensor and provides
 the descriptor representation used when binding it to a shader.
 
-.. uml:: puml/tensor-buffer-mapping.puml
+.. figure:: assets/diagrams/tensor-buffer-mapping.svg
+   :name: emu-tensor-buffer-mapping
    :align: center
-   :caption: An ordinary tensor uses separate metadata and element buffers. Shader accesses use metadata to locate elements in the bound data memory.
    :alt: An ordinary tensor view supplies a uniform metadata buffer containing address, dimensions and strides. The compute shader uses this metadata to read and write a separate tensor data buffer bound to device memory.
+   :width: 270px
+
+   Ordinary tensors use separate descriptor metadata and element storage.
 
 Tensor descriptors are backed by small uniform buffers containing the tensor
 data address, dimensions, and strides. They describe the elements; the elements
@@ -208,10 +214,13 @@ intercepted ``vkCreateShaderModule`` or inline SPIR-V™ in a
 descriptions into internal tensor metadata and initializes pipeline-owned
 constant tensors from the supplied data.
 
-.. uml:: puml/graph-pipeline-construction.puml
+.. figure:: assets/diagrams/graph-pipeline-construction.svg
+   :name: emu-graph-pipeline-construction
    :align: center
-   :caption: Construction of a pipeline from graph SPIR-V™. API creation structures supply inputs used to build internal compute state.
    :alt: The application supplies a graph module, resource metadata and constants. The graph layer runs specialization and graph processing, whose instruction-set decoders build compute state, then creates constant descriptors and returns a pipeline.
+   :width: 705.5px
+
+   Graph pipeline creation builds reusable compute state from graph SPIR-V™.
 
 During ``vkCreateDataGraphPipelinesARM``, the graph layer checks the module's
 extended instruction-set imports and creates a SPIRV-Tools ``Optimizer``. It
@@ -340,10 +349,13 @@ planes of each scaled constant from the supplied values-first payload. The
 session plans memory for both planes of each scaled intermediate and binds
 them at their respective offsets within the transient allocation.
 
-.. uml:: puml/graph-state-ownership.puml
+.. figure:: assets/diagrams/graph-state-ownership.svg
+   :name: emu-graph-state-ownership
    :align: center
-   :caption: Internal graph state and application resources. Solid arrows describe retained or owned state; the dashed memory link represents binding without allocation ownership.
    :alt: A session retains a graph pipeline and owns intermediate tensors, descriptors and a memory planner. The pipeline owns compute state and constants. The application owns external resources and session memory, which it binds to the session.
+   :width: 401px
+
+   Session state retains compiled pipeline state and uses caller-owned backing.
 
 Pipeline constant allocations are created and initialized by the library and
 released with the internal graph pipeline. Session tensor objects and
@@ -371,10 +383,16 @@ Set ``VMEL_MEMORY_PLANNER`` to ``Linear`` or ``BestFit`` to select an
 alternative planner. If the variable is unset or has any other value, the
 interval planner is used.
 
-.. uml:: puml/graph-session-preparation.puml
+This sequence covers graphs using SPIR-V™ extended instructions, rather than
+the separate optical-flow preparation path.
+
+.. figure:: assets/diagrams/graph-session-preparation.svg
+   :name: emu-graph-session-preparation
    :align: center
-   :caption: Session creation, requirement queries, allocation, and binding for graphs using SPIR-V™ extended instructions.
    :alt: The application creates a session, enumerates bind-point requirements, and for each reported memory requirement allocates suitable memory and binds it. The layer applies planned tensor offsets and updates session descriptors.
+   :width: 500.5px
+
+   Session creation, requirement queries, allocation and binding for SPIR-V™ graphs.
 
 The application first enumerates bind-point requirements with
 ``vkGetDataGraphPipelineSessionBindPointRequirementsARM``. The SPIR-V™
@@ -421,10 +439,16 @@ apply.
 Command recording and submission
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. uml:: puml/graph-dispatch.puml
+The following sequence shows command recording, rather than GPU execution.
+Submission takes place afterwards under application control.
+
+.. figure:: assets/diagrams/graph-dispatch.svg
+   :name: emu-graph-dispatch
    :align: center
-   :caption: Recording a graph dispatch resolves graph resources into internal compute descriptors. Submission remains with the application.
    :alt: The application updates tensor descriptors, binds graph state and dispatches a session. The graph layer resolves external compute descriptors, combines constants and session descriptors, and records compute operations. The application later submits the command buffer.
+   :width: 681px
+
+   Graph dispatch records compute work; the application submits later.
 
 At ``vkCmdDispatchDataGraphARM``, the session identifies the graph pipeline.
 The layer combines three descriptor maps: pipeline constants, session

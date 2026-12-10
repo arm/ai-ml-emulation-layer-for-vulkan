@@ -1,0 +1,17 @@
+%% SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+%% SPDX-License-Identifier: Apache-2.0
+sequenceDiagram
+ participant app as Application
+ participant graphLayer as Graph layer
+ participant lower as Lower Vulkan®<br/>chain
+ app->>graphLayer: vkUpdateDescriptorSets()<br/>tensor views
+ graphLayer->>graphLayer: Track tensor views for<br/>the full written range
+ app->>graphLayer: vkCmdBindPipeline()<br/>vkCmdBindDescriptorSets()
+ app->>graphLayer: vkCmdDispatchDataGraphARM()<br/>session
+ graphLayer->>graphLayer: Resolve external compute<br/>descriptors on first use<br/>Reuse on later use
+ graphLayer->>graphLayer: Merge constants + intermediates<br/>+ external descriptors
+ loop ordered compute operations
+  graphLayer->>lower: Bind pipeline / descriptors<br/>Push constants and tensor barriers<br/>Compute dispatches
+ end
+ graphLayer-->>app: recording returns
+ app->>lower: Submit command buffer later
