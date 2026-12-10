@@ -146,9 +146,7 @@ Tensor descriptors are backed by small uniform buffers containing the tensor
 data address, dimensions, and strides. They describe the elements; the elements
 themselves remain in the tensor's storage buffer. The translated shader uses
 that metadata to calculate element offsets and perform buffer loads and stores.
-The usual address-based path uses buffer device addresses, while the MoltenVK
-compatibility path can use additional storage-buffer descriptor bindings for
-the same tensor data.
+The lowered accesses use buffer device addresses to reach the tensor data.
 
 Creating a tensor creates a buffer object but does not allocate memory for its
 elements. The caller supplies and binds the ``VkDeviceMemory`` allocation.
@@ -166,10 +164,9 @@ the graph layer. In both cases, tensor emulation translates their tensor
 instructions into buffer accesses before the underlying implementation creates
 the compute pipeline.
 
-The default translation path uses SPIRV-Cross to emit GLSL and glslang to compile it back to
-SPIR-V™. The experimental direct SPIR-V™ path, selected with
-``VMEL_EXPERIMENTAL_TENSOR_LOWERING_MODE=1``, performs the supported lowering
-without that GLSL round trip.
+The tensor layer uses a SPIRV-Tools pass to lower TensorARM instructions directly
+in SPIR-V™. Tensor interfaces become metadata-buffer descriptors, and tensor
+reads, writes, and size queries use that metadata.
 
 Graph pipeline construction
 ---------------------------

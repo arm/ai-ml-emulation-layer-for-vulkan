@@ -71,7 +71,6 @@ endfunction()
 
 include(vulkan-headers)
 include(spirv-headers)
-include(spirv-cross)
 include(spirv-tools)
 include(glslang)
 include(version)
@@ -85,7 +84,6 @@ include(setLayerEntrypoints)
 
 set(VMEL_VERSION_DEPS
     glslang
-    SPIRV-Cross
     SPIRV-Headers
     SPIRV-Tools
     VulkanHeaders)

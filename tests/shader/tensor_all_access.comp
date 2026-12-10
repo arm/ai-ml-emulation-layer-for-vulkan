@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright 2023-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-FileCopyrightText: Copyright 2023-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 #version 460 core
@@ -24,7 +24,7 @@ layout(set = 0, binding = 8) uniform tensorARM<float16_t, 1> ft16;
 layout(set = 0, binding = 9) uniform tensorARM<float, 1> ft32;
 
 // Bool type
-// Use a variable beginning with an underscore to test SPIRV-Cross name sanitation
+// Exercise a tensor variable name beginning with an underscore.
 layout(set = 0, binding = 10) uniform tensorARM<bool, 1> _bt;
 
 // Array of tensors

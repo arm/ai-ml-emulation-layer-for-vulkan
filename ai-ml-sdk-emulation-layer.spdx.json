@@ -43,16 +43,6 @@
       "versionInfo": "v3.12.0"
     },
     {
-      "SPDXID": "SPDXRef-spirv-cross",
-      "name": "KhronosGroup/SPIRV-Cross",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "Apache-2.0",
-      "copyrightText": "NOASSERTION",
-      "versionInfo": "vulkan-sdk-1.4.357.0"
-    },
-    {
       "SPDXID": "SPDXRef-spirv-headers",
       "name": "KhronosGroup/SPIRV-Headers",
       "downloadLocation": "NOASSERTION",
@@ -98,11 +88,6 @@
       "spdxElementId": "SPDXRef-component-emulation-layer",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-json"
-    },
-    {
-      "spdxElementId": "SPDXRef-component-emulation-layer",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-spirv-cross"
     },
     {
       "spdxElementId": "SPDXRef-component-emulation-layer",

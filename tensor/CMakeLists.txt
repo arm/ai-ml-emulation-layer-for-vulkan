@@ -14,20 +14,15 @@ target_compile_options(MLELTensor PRIVATE ${VMEL_COMPILE_OPTIONS})
 mlel_enable_coverage(MLELTensor)
 
 target_sources(MLELTensor PRIVATE
-    spirv_glsl_tensor_buffer.cpp
     spirv_tensor_access.cpp
     spirv_tensor_lowering.cpp
     tensor_arm.cpp
     tensor_description.cpp
     tensor_descriptor.cpp
     tensor_log.cpp
-    tensor_processor.cpp
     tensor_view.cpp)
 
-target_link_libraries(MLELTensor PUBLIC
-    VkLayer_Common
-    spirv-cross-core
-    spirv-cross-glsl)
+target_link_libraries(MLELTensor PUBLIC VkLayer_Common)
 
 target_include_directories(MLELTensor PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>

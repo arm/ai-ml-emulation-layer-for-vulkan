@@ -260,7 +260,6 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
             continue;
         }
         if (tensors.parameterTypeIds.count(inst.GetSingleWordInOperand(0))) {
-            // TODO: Support tensor-valued function returns.
             return reportError("Unsupported TensorARM function return type");
         }
         for (uint32_t i = 1; i < inst.NumInOperands(); ++i) {
@@ -295,7 +294,6 @@ bool TensorLoweringPass::collectTensors(TensorModule &tensors) {
                         const auto kind = static_cast<spv::Decoration>(decoration->GetSingleWordInOperand(1));
                         if (kind != spv::Decoration::NonReadable && kind != spv::Decoration::NonWritable &&
                             kind != spv::Decoration::NonUniform) {
-                            // TODO: Translate tensor memory qualifiers onto element accesses.
                             return reportError("Unsupported TensorARM parameter decoration");
                         }
                     }
@@ -436,7 +434,6 @@ bool TensorLoweringPass::transformInterfaces(AccessState &state, const TensorMod
             case spv::Decoration::NonUniform:
                 break;
             default:
-                // TODO: Translate tensor memory qualifiers onto element accesses.
                 return reportError("Unsupported TensorARM variable decoration");
             }
         }
@@ -563,7 +560,6 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
                 return false;
             }
             if (!dimension) {
-                // TODO: Support specialised query dimensions.
                 return reportError("TensorARM query dimension must be a literal constant");
             }
             if (*dimension >= tensor.literalRank.value_or(maxTensorRank)) {
@@ -578,7 +574,6 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
             constexpr auto explicitBounds = static_cast<uint32_t>(spv::TensorOperandsMask::OutOfBoundsValueARM);
             const auto supportedOperands = nontemporal | (write ? 0 : explicitBounds);
             if ((operands & ~supportedOperands) != 0) {
-                // TODO: Translate tensor memory availability and visibility operands.
                 return reportError("Unsupported TensorARM access operands");
             }
             auto memoryAccess = spv::MemoryAccessMask::Aligned;
@@ -647,7 +642,6 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
                     return false;
                 }
                 if (!length) {
-                    // TODO: Support specialisation-controlled access array lengths.
                     return reportError("TensorARM access array length must be a literal constant");
                 }
                 if (*length == 0 || *length > std::numeric_limits<uint8_t>::max()) {

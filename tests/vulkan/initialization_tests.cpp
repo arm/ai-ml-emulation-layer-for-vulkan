@@ -349,9 +349,6 @@ TEST(MLEmulationLayerForVulkan, CheckTensorFeature) {
     EXPECT_EQ(tensorFeature.shaderStorageTensorArrayNonUniformIndexing,
               features.get<vk::PhysicalDeviceVulkan12Features>().shaderUniformBufferArrayNonUniformIndexing);
     auto updateAfterBind = nativeFeatures.descriptorBindingUniformBufferUpdateAfterBind;
-#ifdef EXPERIMENTAL_MOLTEN_VK_SUPPORT
-    updateAfterBind &= nativeFeatures.descriptorBindingStorageBufferUpdateAfterBind;
-#endif
     EXPECT_EQ(tensorFeature.descriptorBindingStorageTensorUpdateAfterBind, updateAfterBind);
 }
 

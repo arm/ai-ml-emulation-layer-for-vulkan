@@ -630,7 +630,6 @@ TEST_F(MLEmulationLayerGraphForVulkan, Tensors2QueriesReportCapabilities) {
 }
 #endif
 
-#ifndef EXPERIMENTAL_MOLTEN_VK_SUPPORT
 vk::raii::ShaderModule createShaderModule(const vk::raii::Device &device, const std::vector<uint32_t> &code) {
     const vk::ShaderModuleCreateInfo info{
         {},                                                    // flags
@@ -641,14 +640,12 @@ vk::raii::ShaderModule createShaderModule(const vk::raii::Device &device, const 
     return {device, info};
 }
 
-// FIXME: Temporarily disabled in Darwin due to not being able to pass SSBO's to functions
 TEST_F(MLEmulationLayerGraphForVulkan, CreateTensorComputeShader) {
 
     const auto spirvModule = compileGlsl(fileToString("tensor_all_access.comp"));
     [[maybe_unused]] const auto shaderModule = createShaderModule((&(*device)), spirvModule);
 }
 
-// FIXME: Temporarily disabled in Darwin due to not being able to pass SSBO's to functions
 TEST_F(MLEmulationLayerGraphForVulkan, TensorArray) {
 
     const auto spirvModule = compileGlsl(fileToString("tensor_array.comp"));
@@ -759,7 +756,6 @@ void main() {
     EXPECT_EQ(std::memcmp(output->data(), expectedOutput.data(), output->size()), 0);
 }
 
-// FIXME: Temporarily disabled in Darwin due to not being able to pass SSBO's to functions
 TEST_F(MLEmulationLayerGraphForVulkan, CreateTensorComputePipeline) {
 
     const auto spirv = compileGlsl(fileToString("tensor.comp"));
@@ -806,7 +802,6 @@ TEST_F(MLEmulationLayerGraphForVulkan, CreateTensorComputePipeline) {
 
     ASSERT_TRUE(outputTensor->compare(&ref[0][0][0][0], sizeof(ref))) << "Output mismatch";
 }
-#endif
 
 using TensorImageAliasing = GraphTestWithParam<uint32_t>;
 
