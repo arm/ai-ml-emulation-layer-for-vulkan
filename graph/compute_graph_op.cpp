@@ -56,7 +56,7 @@ std::string getMxOperandShaderType(VkFormat format, bool scaled) {
         encoding == ScalarType::Float16 || encoding == ScalarType::BFloat16 || encoding == ScalarType::Float32;
     const bool supported = fp8 || (scaled ? scaledOnly : unscaledFloat);
     if (!supported) {
-        throw std::invalid_argument("Unsupported operand format for block-scaled CONV2D");
+        throw std::invalid_argument("Unsupported operand format for block-scaled graph operation");
     }
     return (scaled ? "mx32_e8m0_" : "") + std::string(storage->glslType);
 }
@@ -836,8 +836,33 @@ Cast::Cast(const std::shared_ptr<VULKAN_HPP_NAMESPACE::detail::DispatchLoaderDyn
            const std::shared_ptr<PipelineCache> &_pipelineCache, const std::shared_ptr<TensorDescriptor> &_input,
            const std::shared_ptr<TensorDescriptor> &_output, const std::string &debugName)
     : ComputePipeline(_loader, _device, createDescriptorMap(_input, _output), {}, _pipelineCache,
-                      createSpirv(_pipelineCache, _input->getFormat(), _output->getFormat()), debugName,
-                      {_input->getRank()}) {}
+                      selectSpirv(_pipelineCache, *_input, *_output), debugName, {_input->getRank()}) {}
+
+SpirvBinary Cast::selectSpirv(const std::shared_ptr<PipelineCache> &cache, const TensorDescriptor &input,
+                              const TensorDescriptor &output) {
+    const bool inputScaled = isBlockScaled(input);
+    const bool outputScaled = isBlockScaled(output);
+    if (!inputScaled && !outputScaled) {
+        return createSpirv(cache, input.getFormat(), output.getFormat());
+    }
+    if (inputScaled == outputScaled || input.getDimensions() != output.getDimensions()) {
+        throw std::invalid_argument("Block-scaled CAST requires one scaled operand and matching shapes");
+    }
+    return cache->lookup("cast_mxfp", {getMxOperandShaderType(input.getFormat(), inputScaled),
+                                       getMxOperandShaderType(output.getFormat(), outputScaled)});
+}
+
+void Cast::cmdDispatch(VkCommandBuffer commandBuffer) {
+    const auto &output = pipelineLayout->getTensorForSet(0);
+    const auto &input = pipelineLayout->getTensorForSet(1);
+    if (!isBlockScaled(*input) && !isBlockScaled(*output)) {
+        ComputePipeline::cmdDispatch(commandBuffer);
+        return;
+    }
+    const auto blocks = static_cast<uint32_t>(output->getShapeSize() / ocpMicroscalingBlockSize);
+    const auto groups = static_cast<uint32_t>(std::ceil(std::sqrt(double(divideRoundUp(blocks, warp1D)))));
+    loader->vkCmdDispatch(commandBuffer, groups, groups, 1);
+}
 
 DescriptorMap Cast::createDescriptorMap(const std::shared_ptr<TensorDescriptor> &input,
                                         const std::shared_ptr<TensorDescriptor> &output) const {

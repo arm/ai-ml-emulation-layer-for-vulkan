@@ -14,7 +14,7 @@ if(VMEL_TESTS_ENABLE AND VMEL_ENABLE_TOSA_1X)
 endif()
 if(NOT VMEL_ENABLE_TOSA_1X)
     # Scaled graph inputs and constants can use reshape_mxfp without a TOSA import.
-    list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/conv2d_mxfp\\.comp$")
+    list(FILTER SOURCES_GRAPH_OP EXCLUDE REGEX "/(conv2d|cast)_mxfp\\.comp$")
 endif()
 list(SORT SOURCES_GRAPH_OP)
 

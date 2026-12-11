@@ -579,6 +579,15 @@ type matches the output type. Build with matching draft Vulkan® Headers,
 SPIR-V™ Headers and SPIR-V™ Tools, including the optimizer fix for
 block-scaled types.
 
+`CAST` converts in either direction between ordinary FP16, BF16, FP32 or FP8
+(E4M3FN or E5M2) tensors and block-scaled FP4, FP6, FP8 or MXINT8 tensors
+with E8M0 scales. Input and output shapes must match, with rank at least one
+and an innermost dimension divisible by 32. When producing block-scaled
+output, each block's maximum absolute value determines its shared scale
+using the TOSA 1.1 scale-selection rule, and values are rounded to
+nearest even after scaling. Converting back applies the stored scale to
+each value. Conversion between different block-scaled formats is unsupported.
+
 The experimental import also supports block-scaled
 `CONCAT` and `RESHAPE` with FP4, FP6, FP8 or MXINT8 values and E8M0 scales.
 Nearest `RESIZE` supports the same formats. Inputs and outputs must use the

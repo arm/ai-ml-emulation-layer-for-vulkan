@@ -1,0 +1,77 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define TYPE_IN %in_t_type%
+#define TYPE_OUT %out_t_type%
+
+layout(local_size_x = %warpX%) in;
+layout(constant_id = 0) const uint RANK = RANK_MAX;
+
+#if %in_scaled%
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { TensorPlane outputPlane; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { MxDescriptor inputMx; };
+#else
+layout(set = 0, binding = 0, std140) uniform OutputDescriptor { MxDescriptor outputMx; };
+layout(set = 1, binding = 0, std140) uniform InputDescriptor { TensorPlane inputPlane; };
+#endif
+
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer TensorHalf {
+    float16_t value;
+};
+
+#if !%in_scaled%
+float readInput(uint index[6]) {
+#if IS_REDUCED_FLOAT(TYPE_IN)
+    return read_plane_reduced(inputPlane, index, RANK, TYPE_IN);
+#else
+    uint64_t offset;
+    if (!tensor_plane_offset(inputPlane, index, RANK, offset)) {
+        return 0.0;
+    }
+#if TYPE_IN == TYPE_HALF
+    return float(TensorHalf(inputPlane.address + offset).value);
+#else
+    return TensorFloat(inputPlane.address + offset).value;
+#endif
+#endif
+}
+#endif
+
+void main() {
+    uint index[6];
+    uint64_t first = mxfp_invocation_index(%warpX%) * uint64_t(32);
+#if %in_scaled%
+    if (!tensor_plane_index(outputPlane, RANK, first, index)) {
+        return;
+    }
+    for (uint lane = 0u; lane < 32u; ++lane) {
+        float value = read_mx(inputMx, index, RANK, TYPE_IN);
+        uint64_t offset;
+        if (tensor_plane_offset(outputPlane, index, RANK, offset)) {
+#if TYPE_OUT == TYPE_FLOAT
+            TensorFloat(outputPlane.address + offset).value = value;
+#elif TYPE_OUT == TYPE_HALF
+            TensorHalf(outputPlane.address + offset).value = encode_from_f32_rne(value, float16_t(0));
+#elif TYPE_OUT == TYPE_BFLOAT16
+            write_plane_bf16(outputPlane, index, RANK, value);
+#else
+            write_plane_byte(outputPlane, index, RANK, encode_float8_rne(value, TYPE_OUT));
+#endif
+        }
+        ++index[RANK - 1u];
+    }
+#else
+    if (!tensor_plane_index(inputPlane, RANK, first, index)) {
+        return;
+    }
+    float values[32];
+    for (uint lane = 0u; lane < 32u; ++lane) {
+        values[lane] = readInput(index);
+        ++index[RANK - 1u];
+    }
+    index[RANK - 1u] -= 32u;
+    write_mx_block(outputMx, index, RANK, TYPE_OUT, values);
+#endif
+}

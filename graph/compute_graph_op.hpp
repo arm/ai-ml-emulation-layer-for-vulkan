@@ -332,7 +332,12 @@ class Cast : public ComputePipeline {
     static SpirvBinary createSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, VkFormat inputFormat,
                                    VkFormat outputFormat);
 
+    void cmdDispatch(VkCommandBuffer commandBuffer) override;
+
   private:
+    static SpirvBinary selectSpirv(const std::shared_ptr<PipelineCache> &pipelineCache, const TensorDescriptor &input,
+                                   const TensorDescriptor &output);
+
     DescriptorMap createDescriptorMap(const std::shared_ptr<TensorDescriptor> &input,
                                       const std::shared_ptr<TensorDescriptor> &output) const;
 
