@@ -1,5 +1,5 @@
 #
-# SPDX-FileCopyrightText: Copyright 2023-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+# SPDX-FileCopyrightText: Copyright 2023-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 # SPDX-License-Identifier: Apache-2.0
 #
 
@@ -27,6 +27,7 @@ if(UNIX AND NOT APPLE)
     if(LLD)
         message(STATUS "Using lld linker with Clang")
         set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld")
+        set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld")
     else()
         message(WARNING "lld not found, using system default linker")
     endif()
