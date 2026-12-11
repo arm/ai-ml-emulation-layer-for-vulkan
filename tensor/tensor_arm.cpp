@@ -5,6 +5,7 @@
  */
 #include "tensor_arm.hpp"
 
+#include "glsl_compiler.hpp"
 #include "mlel/utils.hpp"
 
 #include <algorithm>

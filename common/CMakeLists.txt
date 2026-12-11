@@ -32,10 +32,7 @@ target_sources(VkLayer_Common PRIVATE
 target_link_libraries(VkLayer_Common PUBLIC
     Vulkan::Headers
     SPIRV-Tools
-    SPIRV-Tools-opt
-    glslang::glslang
-    glslang::glslang-default-resource-limits
-    glslang::SPIRV)
+    SPIRV-Tools-opt)
 
 set(COMMON_VERSION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp")
 mlsdk_generate_version_header(

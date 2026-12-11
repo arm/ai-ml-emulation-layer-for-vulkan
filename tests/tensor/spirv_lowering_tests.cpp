@@ -4,7 +4,7 @@
  *
  */
 
-#include "mlel/utils.hpp"
+#include "glsl_compiler.hpp"
 #include "shaders/precompiled_shaders.hpp"
 #include "spirv_tensor_lowering.hpp"
 #include "test_utils.hpp"
