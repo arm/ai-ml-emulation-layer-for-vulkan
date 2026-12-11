@@ -561,7 +561,8 @@ uint32_t AccessState::getOrCreateFunctionType(const std::vector<uint32_t> &signa
     for (uint element = 0; element < LENGTH; ++element) {
         Bounds elementBounds;
         // Code emitted by emitElementBounds sets elementBounds for this lane.
-        int64_t elementOffset = int64_t(elementBounds.byteOffset) / int64_t(sizeof(StorageT));
+        uint64_t byteOffset = elementBounds.inBounds ? elementBounds.byteOffset : 0;
+        int64_t elementOffset = int64_t(byteOffset) / int64_t(sizeof(StorageT));
         if (elementBounds.inBounds) {
             StorageT value = load(bufferAt(descriptor.address), uint(int(elementOffset)));
             values[element] = value; // For bool tensors: int(value) != 0.
@@ -620,8 +621,13 @@ uint32_t getOrCreateReadHelper(AccessState &state, const TensorType &tensor, uin
     const auto elementBounds = emitElementBounds(state, builder, bounds, element, block);
     auto load = createBlock(context);
     auto merge = createBlock(context);
-    const auto signedOffset =
-        builder.AddUnaryOp(signedTypeId, spv::Op::OpBitcast, elementBounds.byteOffset)->result_id();
+    // Also guard the final lane offset: an invalid array lane can extend past
+    // the buffer despite guarded coordinate accumulation. Selecting zero here
+    // avoids the observed ARM64 llvmpipe crash; the branch still determines
+    // the out-of-bounds return value.
+    const auto byteOffset =
+        builder.AddSelect(state.uint64Type, elementBounds.inBounds, elementBounds.byteOffset, zero)->result_id();
+    const auto signedOffset = builder.AddUnaryOp(signedTypeId, spv::Op::OpBitcast, byteOffset)->result_id();
     const auto elementOffset = builder.AddBinaryOp(signedTypeId, spv::Op::OpSDiv, signedOffset, size)->result_id();
     builder.AddConditionalBranch(elementBounds.inBounds, load->id(), merge->id(), merge->id());
 
