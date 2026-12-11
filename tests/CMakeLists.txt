@@ -89,30 +89,30 @@ set(MLEL_CPU_TEST_SOURCES
     graph/datatype_reference_tests.cpp
     graph/graph_ext_inst_context_tests.cpp
     graph/interval_memory_planner_tests.cpp
-    graph/scaled_session_memory_tests.cpp
     graph/pipeline_cache_tests.cpp
+    graph/scaled_session_memory_tests.cpp
     tensor/descriptor_binding_tests.cpp
-    tensor/temporary_shader_modules_tests.cpp
+    tensor/shape_tests.cpp
     tensor/spirv_lowering_tests.cpp
-    tensor/tensor_arm_tests.cpp
-    tensor/shape_tests.cpp)
+    tensor/temporary_shader_modules_tests.cpp
+    tensor/tensor_arm_tests.cpp)
 set(MLEL_VULKAN_TEST_SOURCES
     test_utils.cpp
     vulkan_test_utils.cpp
-    vulkan/initialization_tests.cpp
     graph/block_match_tests.cpp
     graph/convolution_tests.cpp
-    graph/mxfp_tests.cpp
-    graph/tosa_import_tests.cpp
     graph/datatype_tests.cpp
+    graph/mxfp_tests.cpp
     graph/operator_tests.cpp
     graph/pipeline_tests.cpp
     graph/profiling_tests.cpp
     graph/properties_tests.cpp
     graph/storage_test_utils.cpp
     graph/storage_tests.cpp
+    graph/tosa_import_tests.cpp
+    tensor/spirv_lowering_vulkan_tests.cpp
     tensor/vulkan_tests.cpp
-    tensor/spirv_lowering_vulkan_tests.cpp)
+    vulkan/initialization_tests.cpp)
 if(NOT APPLE)
     list(APPEND MLEL_VULKAN_TEST_SOURCES graph/optical_flow_tests.cpp)
 endif()

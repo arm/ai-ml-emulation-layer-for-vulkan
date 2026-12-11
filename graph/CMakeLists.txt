@@ -20,18 +20,18 @@ target_sources(MLELGraph PRIVATE
     compute_graph_op.cpp
     compute_optical_flow.cpp
     compute_pipeline_common.cpp
+    graph_ext_inst_context.cpp
+    graph_ext_inst_registry.cpp
     graph_log.cpp
+    graph_motion_engine_1_0_ext_inst.cpp
+    graph_pass_ext_inst.cpp
     graph_profiler.cpp
+    graph_tosa_ext_inst.cpp
     image.cpp
     interval_memory_planner.cpp
     memory_planner.cpp
     optical_flow.cpp
     pipeline_cache.cpp
-    graph_ext_inst_context.cpp
-    graph_pass_ext_inst.cpp
-    graph_ext_inst_registry.cpp
-    graph_motion_engine_1_0_ext_inst.cpp
-    graph_tosa_ext_inst.cpp
     tensor.cpp)
 
 target_link_libraries(MLELGraph PUBLIC

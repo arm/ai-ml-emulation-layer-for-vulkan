@@ -46,7 +46,7 @@ class Image {
     enum class Type {
         Internal,    // owned by the OpticalFlow instance
         External,    // owned by the application
-        Placeholder, // placeholder to ensure compatability later
+        Placeholder, // placeholder to ensure compatibility later
     };
 
     // Factories
