@@ -94,6 +94,7 @@ void registerSpecConstantDefaultPasses(spvtools::Optimizer &optimizer, const VkS
     optimizer.RegisterPass(spvtools::CreateFreezeSpecConstantValuePass());
     optimizer.RegisterPass(spvtools::CreateFoldSpecConstantOpAndCompositePass());
 }
+
 // Layer-private property used for graph profiling JSON results.
 constexpr VkDataGraphPipelinePropertyARM graphProfilingProperty =
     static_cast<VkDataGraphPipelinePropertyARM>(0x7ffffffe);
@@ -218,7 +219,7 @@ class DataGraphPipelineSessionARM : public Loader {
     std::shared_ptr<DataGraphPipelineARM> pipeline;
     std::shared_ptr<OpticalFlow> opticalFlowSession;
 
-    // Session ram descriptor sets
+    // Session RAM descriptor sets
     ComputeDescriptorSetMap sessionRamDescriptorSets;
 
     bool transientMemoryBound = false;
@@ -229,7 +230,7 @@ class DataGraphPipelineSessionARM : public Loader {
     }
 
     bool needsTransientRequirements() const {
-        return pipeline->isOpticalFlow() ? true : (memoryPlanner->getGraphPipelineSessionMemoryRequirements().size > 0);
+        return pipeline->isOpticalFlow() || memoryPlanner->getGraphPipelineSessionMemoryRequirements().size > 0;
     }
     bool needsOpticalFlowCacheRequirements() const { return pipeline->isOpticalFlow() && hasOpticalFlowCache(); }
 
@@ -325,7 +326,7 @@ class GraphDevice : public Device {
  * Layer
  *****************************************************************************/
 
-void sprivMessageConsumer(spv_message_level_t level, const char *, const spv_position_t &position,
+void spirvMessageConsumer(spv_message_level_t level, const char *, const spv_position_t &position,
                           const char *message) {
     Severity severity = Severity::Info;
     switch (level) {
@@ -349,7 +350,7 @@ void sprivMessageConsumer(spv_message_level_t level, const char *, const spv_pos
 }
 
 std::optional<bool> isGraphSpirv(const uint32_t *spirvCode, const size_t spirvSize) {
-    auto ir = spvtools::BuildModule(SPV_ENV_UNIVERSAL_1_6, sprivMessageConsumer, spirvCode, spirvSize);
+    auto ir = spvtools::BuildModule(SPV_ENV_UNIVERSAL_1_6, spirvMessageConsumer, spirvCode, spirvSize);
     if (ir == nullptr || ir->module() == nullptr) {
         graphLog(Severity::Error) << "Failed to compile spirv code." << std::endl;
         return std::nullopt;
@@ -906,7 +907,7 @@ class GraphLayer : public VulkanLayerImpl {
                 // Create optimizer
                 VkResult loweringFailure = VK_ERROR_UNKNOWN;
                 spvtools::Optimizer optimizer{SPV_ENV_UNIVERSAL_1_6};
-                optimizer.SetMessageConsumer(sprivMessageConsumer);
+                optimizer.SetMessageConsumer(spirvMessageConsumer);
 
                 // Register passes
                 registerSpecConstantDefaultPasses(optimizer,

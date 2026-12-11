@@ -446,7 +446,7 @@ class TensorLayer : public VulkanLayerImpl {
             const auto cacheKey = spirvHash(spirvCode, spirvSize);
             bool hasCacheEntry;
             std::size_t shaderModuleCodeSize = 0;
-            const uint32_t *shaderModulepCode = nullptr;
+            const uint32_t *shaderModuleCode = nullptr;
 
             {
                 scopedMutex l(globalMutex);
@@ -454,7 +454,7 @@ class TensorLayer : public VulkanLayerImpl {
                 hasCacheEntry = (it != spirvCache.end());
                 if (hasCacheEntry) {
                     shaderModuleCodeSize = it->second.size() * sizeof(uint32_t);
-                    shaderModulepCode = it->second.data();
+                    shaderModuleCode = it->second.data();
                 }
             }
 
@@ -474,17 +474,17 @@ class TensorLayer : public VulkanLayerImpl {
                     auto &spirvSourceNew = spirvCache[cacheKey];
                     spirvSourceNew = std::move(spirvSource);
                     shaderModuleCodeSize = spirvSourceNew.size() * sizeof(uint32_t);
-                    shaderModulepCode = spirvSourceNew.data();
+                    shaderModuleCode = spirvSourceNew.data();
                 }
             }
 
-            if ((shaderModuleCodeSize > 0) && (shaderModulepCode != nullptr)) {
+            if ((shaderModuleCodeSize > 0) && (shaderModuleCode != nullptr)) {
                 const VkShaderModuleCreateInfo shaderModuleInfo = {
                     VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, // type
                     pCreateInfo->pNext,                          // next
                     pCreateInfo->flags,                          // flags
                     shaderModuleCodeSize,                        // size
-                    shaderModulepCode                            // code
+                    shaderModuleCode                             // code
                 };
 
                 return handle->loader->vkCreateShaderModule(device, &shaderModuleInfo, pAllocator, pShaderModule);
@@ -508,7 +508,7 @@ class TensorLayer : public VulkanLayerImpl {
         TemporaryShaderModules shaderCache(device, pAllocator, handle->loader->vkCreateShaderModule,
                                            handle->loader->vkDestroyShaderModule);
 
-        // Inspect all VkComputePipelineCreateInfo for VkShaderModuleCreateInfo to find uses tensorARM in shaders
+        // Inspect inline shader modules in the compute pipeline create infos for tensor instructions.
         for (uint32_t i = 0; i < createInfoCount; i++) {
             const auto &pipelineCreateInfo = pCreateInfos[i];
             const auto &shaderStageCreateInfo = pipelineCreateInfo.stage;
@@ -555,7 +555,7 @@ class TensorLayer : public VulkanLayerImpl {
                 createInfosNew = std::vector<VkComputePipelineCreateInfo>(pCreateInfos, pCreateInfos + createInfoCount);
             }
             std::size_t shaderModuleCodeSize;
-            const uint32_t *shaderModulepCode;
+            const uint32_t *shaderModuleCode;
             // Replace tensors with buffers in shader
             {
                 scopedMutex l(globalMutex);
@@ -565,7 +565,7 @@ class TensorLayer : public VulkanLayerImpl {
                     spirvSourceNew = std::move(spirvSource);
                 }
                 shaderModuleCodeSize = spirvSourceNew.size() * sizeof(uint32_t);
-                shaderModulepCode = spirvSourceNew.data();
+                shaderModuleCode = spirvSourceNew.data();
             }
             // Replace incoming VkShaderModuleCreateInfo with modified shader
             VkShaderModuleCreateInfo shaderModuleCreateInfo{
@@ -573,13 +573,13 @@ class TensorLayer : public VulkanLayerImpl {
                 pShaderCreateInfo->pNext,                    // next
                 pShaderCreateInfo->flags,                    // flags
                 shaderModuleCodeSize,                        // size
-                shaderModulepCode                            // code
+                shaderModuleCode                             // code
             };
             auto &shaderStageCreateInfoNew = createInfosNew[i].stage;
             // The incoming shader is provided via a "const *" pNext chain. To replace the old shader with the new
             // one, we would have to copy all structs in the chain to work around pNext being immutable. Instead, we
             // explicitly call vkCreateShaderModule and set ".module" in the copied VkPipelineShaderStageCreateInfo,
-            // as it will take preference over the VkShaderModuleCreateInfo in the pNext chain.
+            // as it takes precedence over the VkShaderModuleCreateInfo in the pNext chain.
             VkShaderModule shaderModule = VK_NULL_HANDLE;
             const auto result = shaderCache.create(pShaderCreateInfo, shaderModuleCreateInfo, shaderModule);
             if (result != VK_SUCCESS) {
@@ -588,9 +588,8 @@ class TensorLayer : public VulkanLayerImpl {
             shaderStageCreateInfoNew.module = shaderModule;
         }
         const auto *pCreateInfosNew = createInfosNew.empty() ? pCreateInfos : createInfosNew.data();
-        VkResult res = handle->loader->vkCreateComputePipelines(device, pipelineCache, createInfoCount, pCreateInfosNew,
-                                                                pAllocator, pPipelines);
-        return res;
+        return handle->loader->vkCreateComputePipelines(device, pipelineCache, createInfoCount, pCreateInfosNew,
+                                                        pAllocator, pPipelines);
     }
 
     static VkResult VKAPI_CALL vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo *pCreateInfo,

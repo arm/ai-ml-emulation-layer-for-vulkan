@@ -61,7 +61,7 @@ void OpticalFlow::init(const Config &config, const bool cacheEnabled) {
 
     assert(!inputSearchRGB_ && !inputTemplateRGB_ && !inputMV_ && !outputFlow_ && !outputCost_);
 
-    // Create placeholder images, with no resource attached, to ensure compatability when replacing them with external
+    // Create placeholder images, with no resource attached, to ensure compatibility when replacing them with external
     // (application-owned) images.
     inputSearchRGB_ =
         Image::makePlaceholder(loader_, inputUsage, inputDims, config.imageFormat, config.srcSearch.layout);
