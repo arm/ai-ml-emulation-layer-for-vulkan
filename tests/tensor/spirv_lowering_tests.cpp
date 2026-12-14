@@ -137,6 +137,100 @@ void expectLowered(std::vector<uint32_t> &spirv) {
     EXPECT_EQ(unchanged, spirv);
 }
 
+TEST(TensorSpirvLowering, MarksOnlyScalarByteStorageBufferStoresVolatile) {
+    const auto input = utils::glslToSpirv(R"(
+#version 460
+#extension GL_ARM_tensors : require
+#extension GL_EXT_shader_explicit_arithmetic_types : require
+#extension GL_EXT_shader_8bit_storage : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform tensorARM<int8_t, 1> data;
+layout(set = 0, binding = 1, std430) buffer Results {
+    int8_t signedByte;
+    uint8_t unsignedByte;
+    int wider;
+    i8vec2 pair;
+} results;
+void main() {
+    int8_t value;
+    tensorReadARM(data, uint[](0), value);
+    results.signedByte = value;
+    results.unsignedByte = uint8_t(value);
+    results.wider = int(value);
+    results.pair = i8vec2(value);
+    tensorWriteARM(data, uint[](0), value);
+}
+)");
+    // Exercise both an absent mask and a mask with an extra alignment operand.
+    for (const bool existingAccess : {false, true}) {
+        SCOPED_TRACE(existingAccess);
+        auto spirv = input;
+        size_t originalStores = 0;
+        for (size_t offset = 5; offset < spirv.size();) {
+            auto wordCount = spirv[offset] >> 16;
+            if ((spirv[offset] & 0xffffu) == uint32_t(spv::Op::OpStore)) {
+                ++originalStores;
+                ASSERT_EQ(wordCount, 3u);
+                if (existingAccess) {
+                    spirv.insert(
+                        spirv.begin() + static_cast<std::ptrdiff_t>(offset + wordCount),
+                        {uint32_t(spv::MemoryAccessAlignedMask) | uint32_t(spv::MemoryAccessNontemporalMask), 1});
+                    wordCount += 2;
+                    spirv[offset] = (wordCount << 16) | uint32_t(spv::Op::OpStore);
+                }
+            }
+            offset += wordCount;
+        }
+        ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(spirv));
+        ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+        size_t volatileStores = 0;
+        size_t preservedStores = 0;
+        size_t physicalStores = 0;
+        for (size_t offset = 5; offset < spirv.size(); offset += spirv[offset] >> 16) {
+            if ((spirv[offset] & 0xffffu) != uint32_t(spv::Op::OpStore)) {
+                continue;
+            }
+            const auto wordCount = spirv[offset] >> 16;
+            const auto mask = wordCount > 3 ? spirv[offset + 3] : 0;
+            if (mask & uint32_t(spv::MemoryAccessVolatileMask)) {
+                ++volatileStores;
+                EXPECT_EQ(mask, existingAccess ? 7u : 1u);
+                EXPECT_EQ(wordCount, existingAccess ? 5u : 4u);
+                if (existingAccess) {
+                    EXPECT_EQ(spirv[offset + 4], 1u);
+                }
+            } else if (mask == uint32_t(spv::MemoryAccessAlignedMask)) {
+                // The tensor write becomes an aligned PhysicalStorageBuffer store.
+                ++physicalStores;
+                EXPECT_EQ(wordCount, 5u);
+                EXPECT_EQ(spirv[offset + 4], 1u);
+            } else {
+                // Wider, vector and Function stores retain their original access.
+                ++preservedStores;
+                EXPECT_EQ(mask, existingAccess ? 6u : 0u);
+                EXPECT_EQ(wordCount, existingAccess ? 5u : 3u);
+                if (existingAccess) {
+                    EXPECT_EQ(spirv[offset + 4], 1u);
+                }
+            }
+        }
+        EXPECT_EQ(volatileStores, 2u);
+        EXPECT_EQ(preservedStores, originalStores - 2);
+        EXPECT_EQ(physicalStores, 1u);
+    }
+}
+
+TEST(TensorSpirvLowering, PreservesNonTensorByteStoresExactly) {
+    expectPreserved(utils::glslToSpirv(R"(
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_8bit_storage : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Results { int8_t value; } results;
+void main() { results.value = int8_t(42); }
+)"));
+}
+
 TEST(TensorSpirvLowering, LowersTensorTypeAndEachScalarAccess) {
     for (const auto &[access, name] : std::vector<std::pair<std::string, std::string>>{
              {"", "OpTypeTensorARM"},
