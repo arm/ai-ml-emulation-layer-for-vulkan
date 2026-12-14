@@ -72,6 +72,7 @@ class TensorLoweringPass final : public spvtools::opt::Pass {
     bool transformInterfaces(AccessState &state, const TensorModule &tensors);
     bool transformFunctions(AccessState &state, const TensorModule &tensors);
     bool lowerAccesses(AccessState &state, const TensorModule &tensors);
+    bool markByteStoresVolatile();
     bool removeTensorDeclarations(const TensorModule &tensors);
 
     bool &loweredTensorCompute;
@@ -696,6 +697,44 @@ bool TensorLoweringPass::lowerAccesses(AccessState &state, const TensorModule &t
     return true;
 }
 
+bool TensorLoweringPass::markByteStoresVolatile() {
+    for (auto &function : *context()->module()) {
+        if (!function.WhileEachInst([&](Instruction *inst) {
+                if (inst->opcode() != spv::Op::OpStore) {
+                    return true;
+                }
+                const auto *pointer = definition(inst->GetSingleWordInOperand(0));
+                const auto *pointerType = pointer ? definition(pointer->type_id()) : nullptr;
+                if (!pointerType) {
+                    return false;
+                }
+                if (pointerType->opcode() != spv::Op::OpTypePointer ||
+                    pointerType->GetSingleWordInOperand(0) != uint32_t(spv::StorageClass::StorageBuffer)) {
+                    return true;
+                }
+                const auto *elementType = definition(pointerType->GetSingleWordInOperand(1));
+                if (!elementType) {
+                    return false;
+                }
+                if (elementType->opcode() != spv::Op::OpTypeInt || elementType->GetSingleWordInOperand(0) != 8) {
+                    return true;
+                }
+                // Keep scalar byte output stores separate to avoid incorrect
+                // packing of adjacent values during driver compilation.
+                const auto volatileMask = uint32_t(spv::MemoryAccessMask::Volatile);
+                if (inst->NumInOperands() > 2) {
+                    inst->SetInOperand(2, {inst->GetSingleWordInOperand(2) | volatileMask});
+                } else {
+                    inst->AddOperand({SPV_OPERAND_TYPE_MEMORY_ACCESS, {volatileMask}});
+                }
+                return true;
+            })) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool TensorLoweringPass::removeTensorDeclarations(const TensorModule &tensors) {
     auto &context = *this->context();
     for (auto *functionType : tensors.functionTypes) {
@@ -739,7 +778,7 @@ spvtools::opt::Pass::Status TensorLoweringPass::Process() {
     if (!tensors.types.empty()) {
         AccessState state(*context());
         if (!transformInterfaces(state, tensors) || !transformFunctions(state, tensors) ||
-            !lowerAccesses(state, tensors)) {
+            !lowerAccesses(state, tensors) || !markByteStoresVolatile()) {
             return Status::Failure;
         }
     }
