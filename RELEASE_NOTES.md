@@ -2,7 +2,7 @@
 
 ---
 
-## Unreleased
+## Version 0.12.0 – *Experimental MXFP & Direct Tensor Shader Lowering*
 
 ### Experimental Operator Support
 
@@ -13,76 +13,55 @@
 - Reject optional operands on `CAST`, `GATHER` and `SCATTER` with Vulkan®
   pipeline-creation errors. Full module and operand validation remains the
   caller's responsibility; Tools validation remains disabled.
-- Execute TOSA 1.x MXFP8 `CONV2D` with FP32 output and accumulation. Input, weights,
-  or both can use FP8/E8M0 `[32]` blocks.
-  Enable `VMEL_ENABLE_TOSA_1X` and use matching draft Headers and Tools with
+- Added experimental block-scaled `CONV2D` with FP4 E2M1, FP6 E2M3/E3M2,
+  FP8 and MXINT8 inputs and weights, E8M0 scales, and 32-channel blocks.
+  Supports FP16 and BF16 outputs with matching or FP32 accumulation, and FP32
+  output and accumulation. Scaled operands use FP32 zero points; MXINT8 values
+  are divided by 64 before scaling. FP16 accumulation avoids premature
+  overflow when scaled operands exceed FP16 range but their product fits.
+  Requires `VMEL_ENABLE_TOSA_1X` and matching draft Headers and Tools with
   the scaled-type optimizer fix.
-- Add the 55 unscaled floating-point `CONV2D` configurations introduced in
-  TOSA 1.1 when `VMEL_ENABLE_TOSA_1X` is enabled. These include BF16 accumulation.
-- Support FP16 and BF16 outputs with matching or FP32 accumulation, and extend
-  block-scaled `CONV2D` and intermediate storage to MXINT8/E8M0 tensors.
-  Each block-scaled operand takes an FP32 zero point as specified by TOSA 1.1.
-  MXINT8 values use signed-byte values divided by 64 before block scaling.
-- Added experimental block-scaled `CONCAT`, `RESHAPE` and nearest `RESIZE` for
-  FP4, FP6, FP8 and MXINT8 values with E8M0 scales.
-- Added experimental `CAST` conversions in both directions between ordinary
-  FP16, BF16, FP32 or FP8 tensors and FP4, FP6, FP8 or MXINT8 tensors with
-  E8M0 scales. Shapes must match and contain complete innermost blocks of 32
-  values. Output scales follow the TOSA 1.1 scale-selection rule.
-- Extend block-scaled `CONV2D` to FP4 E2M1 and FP6 E2M3 and E3M2 inputs and
-  weights, with one E8M0 scale per 32 input channels.
-- Fix premature overflow in `CONV2D` with FP16 accumulation when a scaled
-  input or weight exceeds the FP16 range but its product fits.
-- Enable experimental FP8/E8M0 block-scaled `CONCAT`, `RESHAPE`, nearest
-  `RESIZE`, and scaled graph passthrough on Darwin.
+- Added the 55 unscaled floating-point `CONV2D` configurations introduced in
+  TOSA 1.1, including BF16 accumulation, behind `VMEL_ENABLE_TOSA_1X`.
+- Added experimental block-scaled `CONCAT`, `RESHAPE` and nearest `RESIZE`
+  for FP4, FP6, FP8 and MXINT8 values with E8M0 scales, plus `CAST` conversions
+  to and from ordinary FP16, BF16, FP32 and FP8 tensors. Casts require matching
+  shapes with complete innermost 32-value blocks and use TOSA 1.1 scale selection.
+- Enabled experimental FP8/E8M0 `CONCAT`, `RESHAPE`, nearest `RESIZE`, and
+  scaled graph passthrough on Darwin.
 
 ### Tensor Support
 
-- Replaced the tensor layer's SPIRV-Cross/GLSL round trip with direct SPIR-V™
-  lowering using SPIRV-Tools for graph-generated and application shaders.
+- Replaced the tensor layer's GLSL round trip through SPIRV-Cross with direct
+  SPIR-V™ lowering using SPIRV-Tools for graph-generated and application shaders.
   Some previously accepted shader forms remain unsupported; see the
   [tensor shader lowering limitations](README.md#tensor-shader-lowering).
 - Mark scalar 8-bit integer `StorageBuffer` stores as `Volatile` during direct
   SPIR-V™ tensor lowering to work around incorrect packing of adjacent byte
   stores during driver compilation.
-- Added gated FP8/E8M0 block-scaled tensor backing with separate plane memory, copies,
-  and synchronization for the `VK_ARM_tensors2` API. Plane copies use
-  `VkTensorPlaneInfoARM` in `VkCopyTensorInfoARM::pNext` as a prototype
-  convention pending specification.
-- Prepared tensor-view descriptor metadata to include every backing plane's
-  address, dimensions, and strides. The graph layer is responsible for lowering
-  block-scaled accesses to formats supported by the tensor shaders.
-- Added initialization of FP8/E8M0 graph constants from a value-and-scale
-  payload into both planes of one block-scaled tensor.
-- Added graph-layer handling for block-scaled SPIR-V™ tensor types, checking
-  value and scale formats, block shapes, and dimensions against graph tensor
-  resources.
-- Added packed FP4/FP6 and MXINT8 value-plane storage for block-scaled
-  tensors, including packed byte sizes and derived strides.
-- Report data-graph support for FP4, FP6 and MXINT8 value formats and the
-  E8M0 scale format for both linear and optimal tensor tiling.
-- Fixed copies of packed FP4/FP6 and MXINT8 tensor planes between different
-  strides.
-- Added per-plane device memory queries for block-scaled tensors using
-  `VkTensorPlaneInfoARM` in `VkDeviceTensorMemoryRequirementsARM::pNext`, under
-  the approved draft API assumption pending its addition to the registry.
-  Queries share tensor creation's layout calculation, including coupled strides.
-- Prepared graph-session allocation and binding for both block-scaled tensor
-  planes in the Linear, BestFit, and Interval planners. BestFit and Interval reuse
-  scaled storage after the last consumer, reserving both planes together. Session
-  storage supports FP4, FP6, FP8 and MXINT8 values with one E8M0 scale per 32 values.
-  Per-plane device memory queries avoid temporary tensor creation. Both storage
-  planes currently request transfer usage only.
+- Added experimental `VK_ARM_tensors2` backing for FP4, FP6, FP8 and MXINT8
+  values with E8M0 scales, including packed value storage, separate plane
+  memory, strided copies, synchronization, and value-and-scale graph constants.
+  Tensor descriptors include metadata for every plane; the graph layer checks
+  scaled types against resource formats, block shapes and dimensions, and
+  lowers accesses to formats supported by tensor shaders.
+- Added per-plane device memory queries and copies using `VkTensorPlaneInfoARM`
+  in the relevant `pNext` chains under draft API conventions pending registry
+  support. Queries and tensor creation share layout and coupled-stride calculations.
+- Added two-plane graph-session allocation and binding in the Linear, BestFit
+  and Interval planners for FP4, FP6, FP8 and MXINT8 values with one E8M0 scale
+  per 32 values. BestFit and Interval reuse both planes after the last consumer;
+  per-plane queries avoid temporary tensors. Both planes request transfer usage only.
+- Reported linear and optimal data-graph tensor support for FP4, FP6, MXINT8
+  and E8M0 formats.
 
 ### Build, Packaging & Dependencies
 
 - Reduced the Graph layer binary size by linking the runtime GLSL compiler only into the Tensor layer.
 - Removed the SPIRV-Cross build dependency, `--spirv-cross-path` build option,
   and `SPIRV_CROSS_PATH` CMake option.
-- Prefer dependency Vulkan® headers over installed headers on AppleClang so
-  draft tensor support is compiled into Darwin builds. Follow the existing
-  SPIR-V™ Tools pattern for include ordering while retaining system-header
-  warning suppression, including when a dependency already created the target.
+- Preferred dependency Vulkan® headers on Darwin so installed headers do not
+  hide draft tensor support.
 - **Breaking build change.** Source builds now require CMake 3.31 or later
   and Ninja 1.11 or later. Standalone documentation builds also require
   CMake 3.31 or later.
@@ -97,9 +76,8 @@
 
 ### Performance
 
-- Optimized tensor read/write bounds checks while retaining out-of-bounds
-  handling.
-- Avoided widening unsigned 32-bit tensor coordinates for bounds comparisons.
+- Optimized tensor read/write bounds checks, including unsigned 32-bit
+  coordinate comparisons, while retaining out-of-bounds handling.
 
 ### Bug Fixes
 
