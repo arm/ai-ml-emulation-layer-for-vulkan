@@ -149,6 +149,70 @@ TEST(TensorSpirvLowering, LowersTensorTypeAndEachScalarAccess) {
     }
 }
 
+TEST(TensorSpirvLowering, DeclaresStorageExtensionsForOlderModules) {
+    for (const auto &[environment, minorVersion] :
+         {std::pair{SPV_ENV_UNIVERSAL_1_0, 0u}, std::pair{SPV_ENV_UNIVERSAL_1_2, 2u},
+          std::pair{SPV_ENV_UNIVERSAL_1_3, 3u}, std::pair{SPV_ENV_UNIVERSAL_1_4, 4u},
+          std::pair{SPV_ENV_UNIVERSAL_1_5, 5u}, std::pair{SPV_ENV_UNIVERSAL_1_6, 6u}}) {
+        SCOPED_TRACE(minorVersion);
+        for (const uint32_t width : {8u, 16u}) {
+            SCOPED_TRACE(width);
+            const std::string extension = "OpExtension \"SPV_KHR_" + std::to_string(width) + "bit_storage\"";
+            for (const bool existingExtension : {false, true}) {
+                SCOPED_TRACE(existingExtension);
+                for (const bool read : {false, true}) {
+                    SCOPED_TRACE(read);
+                    // Before SPIR-V 1.4, descriptor variables are omitted from the entry-point interface.
+                    const auto source = std::string("OpCapability Shader\nOpCapability TensorsARM\nOpCapability Int") +
+                                        std::to_string(width) + "\nOpExtension \"SPV_ARM_tensors\"\n" +
+                                        (existingExtension ? extension + "\n" : "") +
+                                        "OpMemoryModel Logical GLSL450\nOpEntryPoint GLCompute %main \"main\"" +
+                                        (minorVersion >= 4 ? " %data\n" : "\n") + R"(
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 0
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%zero = OpConstant %uint 0
+%rank = OpConstant %uint 1
+)" + "%element = OpTypeInt " + std::to_string(width) +
+                                        R"( 1
+%value = OpConstant %element 1
+%tensor = OpTypeTensorARM %element %rank
+%pointer = OpTypePointer UniformConstant %tensor
+%data = OpVariable %pointer UniformConstant
+%array = OpTypeArray %uint %rank
+%coords = OpConstantNull %array
+%main = OpFunction %void None %function
+%entry = OpLabel
+%loaded = OpLoad %tensor %data
+)" + (read ? "%result = OpTensorReadARM %element %loaded %coords\n" : "OpTensorWriteARM %loaded %coords %value\n") +
+                                        R"(
+OpReturn
+OpFunctionEnd
+)";
+                    spvtools::SpirvTools assembler(environment);
+                    std::vector<uint32_t> spirv;
+                    ASSERT_TRUE(assembler.Assemble(source, &spirv));
+                    ASSERT_TRUE(spvtools::SpirvTools(SPV_ENV_VULKAN_1_3).Validate(spirv));
+                    const auto version = spirv[1];
+                    ASSERT_NO_FATAL_FAILURE(expectLowered(spirv));
+                    EXPECT_EQ(spirv[1], version);
+                    std::string text;
+                    ASSERT_TRUE(assembler.Disassemble(spirv, &text));
+                    const bool needsExtension = existingExtension || minorVersion < (width == 8 ? 5u : 3u);
+                    const auto first = text.find(extension);
+                    EXPECT_EQ(first != std::string::npos, needsExtension);
+                    if (first != std::string::npos) {
+                        EXPECT_EQ(text.find(extension, first + extension.size()), std::string::npos);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST(TensorSpirvLowering, RejectsUnsupportedTensorCopies) {
     for (const auto *copy : {"%copy = OpCopyObject %tensor %loaded", "%copy = OpCopyObject %pointer %data"}) {
         SCOPED_TRACE(copy);

@@ -7,6 +7,8 @@
 #include "spirv_tensor_access.hpp"
 #include "tensor_descriptor_layout.hpp"
 
+#include "source/spirv_constant.h"
+
 #include <cstddef>
 #include <initializer_list>
 #include <optional>
@@ -389,6 +391,23 @@ uint32_t getStorageType(AccessState &state, const TensorType &tensor) {
     return storageType;
 }
 
+void addStorageCapability(IRContext &context, uint32_t elementBytes) {
+    // Lowering preserves the module version; capabilities promoted later still need their extensions.
+    if (elementBytes == 1) {
+        context.AddCapability(spv::Capability::StorageBuffer8BitAccess);
+        if (context.module()->version() < SPV_SPIRV_VERSION_WORD(1, 5) &&
+            !context.get_feature_mgr()->HasExtension(spvtools::Extension::kSPV_KHR_8bit_storage)) {
+            context.AddExtension("SPV_KHR_8bit_storage");
+        }
+    } else if (elementBytes == 2) {
+        context.AddCapability(spv::Capability::StorageBuffer16BitAccess);
+        if (context.module()->version() < SPV_SPIRV_VERSION_WORD(1, 3) &&
+            !context.get_feature_mgr()->HasExtension(spvtools::Extension::kSPV_KHR_16bit_storage)) {
+            context.AddExtension("SPV_KHR_16bit_storage");
+        }
+    }
+}
+
 // StorageT is the tensor element's backing-memory type.
 /* Equivalent pointer calculation (no memory access):
 
@@ -406,11 +425,7 @@ ElementPointer emitElementPointer(AccessState &state, InstructionBuilder &builde
     const auto pointer = builder.AddUnaryOp(pointerType, spv::Op::OpConvertUToPtr, address)->result_id();
     const auto *element = state.context.get_def_use_mgr()->GetDef(storageType);
     const uint32_t alignment = element->GetSingleWordInOperand(0) / 8;
-    if (alignment == 1) {
-        state.context.AddCapability(spv::Capability::StorageBuffer8BitAccess);
-    } else if (alignment == 2) {
-        state.context.AddCapability(spv::Capability::StorageBuffer16BitAccess);
-    }
+    addStorageCapability(state.context, alignment);
     return {pointer, storageType, alignment};
 }
 
@@ -444,11 +459,7 @@ ElementPointer emitReadElementPointer(AccessState &state, InstructionBuilder &bu
     const auto index = builder.AddUnaryOp(types->GetUIntTypeId(), spv::Op::OpBitcast, signedIndex)->result_id();
     const auto zero = state.context.get_constant_mgr()->GetUIntConstId(0);
     const auto pointer = builder.AddAccessChain(elementPointerType, bufferPointer, {zero, index})->result_id();
-    if (alignment == 1) {
-        state.context.AddCapability(spv::Capability::StorageBuffer8BitAccess);
-    } else if (alignment == 2) {
-        state.context.AddCapability(spv::Capability::StorageBuffer16BitAccess);
-    }
+    addStorageCapability(state.context, alignment);
     return {pointer, storageType, alignment};
 }
 
