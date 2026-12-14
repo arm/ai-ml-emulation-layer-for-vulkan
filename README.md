@@ -642,12 +642,11 @@ input.
 ### Tensor shader lowering
 
 The tensor layer translates TensorARM shader instructions into buffer accesses
-that the underlying Vulkan® driver can execute. Previously, SPIRV-Cross generated
-GLSL implementing those accesses, and glslang compiled that GLSL back to SPIR-V™.
-The layer now uses a SPIRV-Tools pass to rewrite the SPIR-V™ directly, for both
-graph-generated shaders and shaders supplied by applications.
+that the underlying Vulkan® driver can execute. The layer uses a SPIRV-Tools pass
+to rewrite the SPIR-V™ directly, for both graph-generated shaders and shaders
+supplied by applications.
 
-The SPIRV-Cross/GLSL lowering implementation, its SPIRV-Cross build dependency,
+The previous GLSL-based lowering implementation, its supporting build dependency,
 and the experimental switch between the two methods have been removed. Direct
 SPIR-V™ lowering is now the only tensor lowering path; unsupported shaders do
 not fall back to the previous implementation.
@@ -670,8 +669,8 @@ Shaders using these constructs are rejected with a diagnostic and
 inline shader module. Specialization-controlled tensor ranks and tensor
 descriptor-array lengths are supported.
 
-Some of these constructs were accepted by the previous SPIRV-Cross/GLSL
-lowering, so this migration does not preserve every previously supported shader
+Some of these constructs were accepted by the previous GLSL-based lowering,
+so this migration does not preserve every previously supported shader
 form. Passing the reviewed Vulkan tensor CTS cases does not establish support
 for these additional constructs.
 
