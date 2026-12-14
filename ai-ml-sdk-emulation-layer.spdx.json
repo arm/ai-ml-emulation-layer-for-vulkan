@@ -3,9 +3,9 @@
   "spdxVersion": "SPDX-2.3",
   "name": "ai-ml-sdk-emulation-layer",
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://spdx.org/spdxdocs/ai-ml-sdk-emulation-layer-26511262bb9813de156c",
+  "documentNamespace": "https://spdx.org/spdxdocs/ai-ml-sdk-emulation-layer-366152be11ce678ddc34",
   "creationInfo": {
-    "created": "2026-12-10T13:34:27Z",
+    "created": "2026-12-14T13:21:32Z",
     "creators": [
       "Organization: Arm Limited",
       "Tool: mlsdk-source-sbom-generator"
@@ -30,7 +30,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache-2.0 AND (GPL-3.0-or-later WITH Bison-exception-2.2) AND AML-glslang AND MIT-Khronos-old",
       "copyrightText": "NOASSERTION",
-      "versionInfo": "vulkan-sdk-1.4.357.0"
+      "versionInfo": "vulkan-sdk-1.4.363.0"
     },
     {
       "SPDXID": "SPDXRef-json",
@@ -50,7 +50,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "MIT",
       "copyrightText": "NOASSERTION",
-      "versionInfo": "vulkan-sdk-1.4.357.0"
+      "versionInfo": "vulkan-sdk-1.4.363.0"
     },
     {
       "SPDXID": "SPDXRef-spirv-tools",
@@ -60,7 +60,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "Apache-2.0",
       "copyrightText": "NOASSERTION",
-      "versionInfo": "9a49b0883b9b635689a85b5647dbfcb223268151"
+      "versionInfo": "vulkan-sdk-1.4.363.0"
     },
     {
       "SPDXID": "SPDXRef-vulkan-headers",
@@ -70,7 +70,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "Apache-2.0",
       "copyrightText": "NOASSERTION",
-      "versionInfo": "vulkan-sdk-1.4.357.0"
+      "versionInfo": "vulkan-sdk-1.4.363.0"
     }
   ],
   "relationships": [
