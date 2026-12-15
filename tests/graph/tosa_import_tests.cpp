@@ -11,6 +11,10 @@
 #include <string>
 #include <utility>
 
+#if VMEL_ENABLE_TOSA_1X
+#    include <spirv/unified1/TOSA.1x.h>
+#endif
+
 namespace mlsdk::el::tests {
 namespace {
 
@@ -249,12 +253,13 @@ TEST_F(MLEmulationLayerGraphForVulkan, Tosa1xRfftDispatch) {
 
 TEST_F(MLEmulationLayerGraphForVulkan, Tosa1xRejectsNewOpcodes) {
     const auto argmin = makeStorageConversionGraph("%f32", "%i32", 2, 1, false, "ARGMIN %u0 %u1 %a", "", "TOSA.1x.1");
-    expectPipelineResult(device, argmin, VK_ERROR_UNKNOWN, "Unsupported TOSA instruction 66", "storage_conversion",
-                         {{VK_FORMAT_R32_SFLOAT, {1, 2}}, {VK_FORMAT_R32_SINT, {2}}});
+    expectPipelineResult(device, argmin, VK_ERROR_UNKNOWN, "Unsupported TOSA instruction " + std::to_string(TOSAARGMIN),
+                         "storage_conversion", {{VK_FORMAT_R32_SFLOAT, {1, 2}}, {VK_FORMAT_R32_SINT, {2}}});
     const auto matmul =
         makeStorageConversionGraph("%i8", "%i32", 3, 3, true, "MATMUL_T %a %b %zp8 %zp8", "", "TOSA.1x.1");
     expectPipelineResult(
-        device, matmul, VK_ERROR_UNKNOWN, "Unsupported TOSA instruction 68", "storage_conversion",
+        device, matmul, VK_ERROR_UNKNOWN, "Unsupported TOSA instruction " + std::to_string(TOSAMATMUL_T),
+        "storage_conversion",
         {{VK_FORMAT_R8_SINT, {1, 1, 1}}, {VK_FORMAT_R8_SINT, {1, 1, 1}}, {VK_FORMAT_R32_SINT, {1, 1, 1}}});
 }
 
