@@ -33,7 +33,7 @@ exclude = ["tests*"]
 emulation_layer = ["binaries/**"]
 
 [tool.setuptools_scm]
-fallback_version = "0.11.0"
+fallback_version = "0.12.0"
 
 [tool.black]
 target-version = ['py311']
