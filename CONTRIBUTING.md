@@ -30,3 +30,19 @@ into the repository.
 
 Tests use a focused check set in `tests/.clang-tidy`, inheriting the shared
 warning policy and check options.
+
+## Diagram authoring
+
+Documentation uses committed SVG assets. For Mermaid diagrams, keep the `.mmd`
+source beside the matching `.svg` file in `docs/source/assets/diagrams/`.
+Edit the Mermaid source and regenerate its SVG manually with external rendering
+tools, then commit both files together. Review the result at the documentation's
+reading width and preserve useful captions, alternative text and prose in the
+RST page. SVG diagrams can also be edited directly.
+
+Give each SVG figure an explicit `:width:` option at its intrinsic width, unless
+an existing intentional width is needed. Sphinx's default
+`html_scaled_image_link = True` makes these figures link to the full-size SVG.
+
+Documentation builds and CI consume the SVGs without generating or checking
+rendered diagrams; they need no Mermaid, Node/npm or browser installation.

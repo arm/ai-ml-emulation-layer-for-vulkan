@@ -137,7 +137,7 @@ python3 $SDK_PATH/sw/emulation-layer/scripts/build.py -j $(nproc) --target-platf
 
 To enable and run tests, use the `--test` option. To lint the tests, use the
 `--lint` option. To build the documentation, install the locked Sphinx tooling
-dependencies, PlantUML, a compatible Java runtime, and Graphviz.
+dependencies. Documentation builds use the committed SVG diagrams.
 
 To build only the documentation without configuring or compiling the native
 project, run these commands from the emulation-layer repository root:
@@ -536,7 +536,7 @@ The ML Emulation Layer for Vulkan® is available on PyPI as the [ai-ml-emulation
 Install the published package:
 
 ```bash
-pip install ai-ml-emulation-layer-for-vulkan
+pip install ai-ml-emulation-layer-for-vulkan==0.12.0
 ```
 
 To build and install the host layers from an ML SDK checkout, run from this

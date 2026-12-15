@@ -1,0 +1,17 @@
+%% SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+%% SPDX-License-Identifier: Apache-2.0
+sequenceDiagram
+ participant app as Application
+ participant graphLayer as Graph layer
+ app->>graphLayer: vkCreateDataGraphPipelineSessionARM()
+ graphLayer->>graphLayer: Instantiate intermediates<br/>and memory planner
+ graphLayer-->>app: session
+ app->>graphLayer: vkGetDataGraphPipelineSession<br/>BindPointRequirementsARM()
+ graphLayer-->>app: required bind points
+ loop each reported memory requirement
+  app->>graphLayer: vkGetDataGraphPipelineSession<br/>MemoryRequirementsARM()
+  graphLayer-->>app: size, alignment, memory types
+  app->>app: Allocate suitable<br/>device memory
+  app->>graphLayer: vkBindDataGraphPipelineSession<br/>MemoryARM()<br/>allocation + base offset
+  graphLayer->>graphLayer: Bind planned<br/>tensor offsets<br/>Update session<br/>descriptors
+ end

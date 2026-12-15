@@ -29,10 +29,8 @@ extensions = [
     "sphinx_rtd_theme",
     "sphinx.ext.autosectionlabel",
     "myst_parser",
-    "sphinxcontrib.plantuml",
 ]
 
-plantuml_output_format = "svg_img"
 
 # Disable superfluous warnings
 suppress_warnings = [

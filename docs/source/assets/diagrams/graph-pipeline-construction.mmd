@@ -1,0 +1,17 @@
+%% SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+%% SPDX-License-Identifier: Apache-2.0
+sequenceDiagram
+  accTitle: Graph pipeline construction
+  accDescr: Application creates a graph pipeline; the graph layer uses graph passes and decoders to build compute state, then returns a VkPipeline.
+  participant app as Application
+  participant graphLayer as Graph layer
+  participant decoder as Graph pass / decoders
+  app->>graphLayer: vkCreateDataGraphPipelinesARM()<br/>module + resources + constants
+  graphLayer->>graphLayer: Select graph SPIR-V™ path<br/>Copy metadata and initialize constants
+  graphLayer->>decoder: Run SPIRV-Tools optimizer:<br/>specialization and graph passes
+  decoder->>decoder: Resolve tensors and imports
+  loop graph instructions
+    decoder->>graphLayer: Build compute state
+  end
+  graphLayer->>graphLayer: Create constant descriptor sets
+  graphLayer-->>app: VkPipeline
