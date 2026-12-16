@@ -1553,11 +1553,19 @@ class GraphLayer : public VulkanLayerImpl {
 
         const static VkDataGraphTOSANameQualityARM profile = {"Emulation Layer",
                                                               VK_DATA_GRAPH_TOSA_QUALITY_CONFORMANT_ARM};
+        const static VkDataGraphTOSANameQualityARM int16Extension = {"EXT-INT16",
+                                                                     VK_DATA_GRAPH_TOSA_QUALITY_CONFORMANT_ARM};
+
+        VkPhysicalDevice16BitStorageFeatures storage16{};
+        storage16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+        VkPhysicalDeviceFeatures2 nativeFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &storage16, {}};
+        handle->loader->vkGetPhysicalDeviceFeatures2(physicalDevice, &nativeFeatures);
+        const bool supportsInt16 = nativeFeatures.features.shaderInt16 && storage16.storageBuffer16BitAccess;
 
         tosaProperties->profileCount = 1;
         tosaProperties->pProfiles = &profile;
-        tosaProperties->extensionCount = 0;
-        tosaProperties->pExtensions = nullptr;
+        tosaProperties->extensionCount = supportsInt16 ? 1u : 0u;
+        tosaProperties->pExtensions = supportsInt16 ? &int16Extension : nullptr;
         tosaProperties->level = VK_DATA_GRAPH_TOSA_LEVEL_8K_ARM;
 
         return VK_SUCCESS;
