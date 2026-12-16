@@ -38,15 +38,18 @@ VkResult TensorDescriptor::create(const Device &dev, const VkTensorViewCreateInf
     // allocate memory
     VkMemoryRequirements memoryRequirements;
     dev.loader->vkGetBufferMemoryRequirements(dev.device, m_buffer, &memoryRequirements);
-    uint32_t memoryTypeIndex =
-        findMemoryType(dev, memoryRequirements.memoryTypeBits,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkPhysicalDeviceMemoryProperties memoryProperties;
+    dev.loader->vkGetPhysicalDeviceMemoryProperties(dev.physicalDevice->physicalDevice, &memoryProperties);
+    const auto memoryTypeIndex = findMemoryType(memoryProperties, memoryRequirements.memoryTypeBits);
+    if (!memoryTypeIndex) {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
 
     const VkMemoryAllocateInfo allocInfo = {
         VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         nullptr,
         memoryRequirements.size,
-        memoryTypeIndex,
+        *memoryTypeIndex,
     };
     VkDeviceMemory memory;
     result = dev.loader->vkAllocateMemory(dev.device, &allocInfo, allocator, &memory);
@@ -89,20 +92,17 @@ VkBuffer TensorDescriptor::getTensorDescriptorBuffer(const Device &dev, VkTensor
     return m_buffer;
 }
 
-uint32_t TensorDescriptor::findMemoryType(const Device &dev, uint32_t typeFilter,
-                                          VkMemoryPropertyFlags properties) const {
-    VkPhysicalDeviceMemoryProperties memoryProperties;
-    dev.loader->vkGetPhysicalDeviceMemoryProperties(dev.physicalDevice->physicalDevice, &memoryProperties);
-
-    uint32_t memoryTypeIndex = 0;
+std::optional<uint32_t> TensorDescriptor::findMemoryType(const VkPhysicalDeviceMemoryProperties &memoryProperties,
+                                                         uint32_t typeFilter) {
+    constexpr VkMemoryPropertyFlags required =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
-        auto propertyFlags = memoryProperties.memoryTypes[i].propertyFlags;
-        if (((1U << i) & typeFilter) && (propertyFlags & properties)) {
-            memoryTypeIndex = i;
-            break;
+        const auto propertyFlags = memoryProperties.memoryTypes[i].propertyFlags;
+        if ((typeFilter & (1U << i)) && (propertyFlags & required) == required) {
+            return i;
         }
     }
-    return memoryTypeIndex;
+    return std::nullopt;
 }
 
 void TensorDescriptor::destroy(const Device &dev, const VkAllocationCallbacks *pAllocator) {
