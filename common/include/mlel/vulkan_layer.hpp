@@ -668,11 +668,18 @@ class VulkanLayer {
             return ret;
         }
 
-        {
-            scopedMutex l(globalMutex);
-            instanceMap[*instance] =
+        try {
+            auto created =
                 std::allocate_shared<Instance>(Allocator<Instance>{allocator}, *instance, getInstanceProcAddr,
                                                allocator, getInstanceProcAddr, getNextPhysicalDeviceProcAddr);
+            scopedMutex l(globalMutex);
+            instanceMap[*instance] = std::move(created);
+        } catch (const std::bad_alloc &) {
+            auto destroyInstance =
+                reinterpret_cast<PFN_vkDestroyInstance>(getInstanceProcAddr(*instance, "vkDestroyInstance"));
+            destroyInstance(*instance, allocator);
+            *instance = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
         return VK_SUCCESS;
     }
@@ -963,10 +970,16 @@ class VulkanLayer {
             return res;
         }
 
-        {
+        try {
+            auto created = std::allocate_shared<DeviceImpl>(Allocator<DeviceImpl>{allocator}, handle, *device,
+                                                            getInstanceProcAddr, getDeviceProcAddr, allocator);
             scopedMutex l(globalMutex);
-            deviceMap[*device] = std::allocate_shared<DeviceImpl>(Allocator<DeviceImpl>{allocator}, handle, *device,
-                                                                  getInstanceProcAddr, getDeviceProcAddr, allocator);
+            deviceMap[*device] = std::move(created);
+        } catch (const std::bad_alloc &) {
+            auto destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(getDeviceProcAddr(*device, "vkDestroyDevice"));
+            destroyDevice(*device, allocator);
+            *device = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
 
         return VK_SUCCESS;
@@ -1026,9 +1039,14 @@ class VulkanLayer {
             return result;
         }
 
-        {
+        try {
+            auto created = std::make_shared<CommandPool>(handle, createInfo);
             scopedMutex l(globalMutex);
-            commandPoolMap[*commandPool] = std::make_shared<CommandPool>(handle, createInfo);
+            commandPoolMap[*commandPool] = std::move(created);
+        } catch (const std::bad_alloc &) {
+            handle->loader->vkDestroyCommandPool(device, *commandPool, allocator);
+            *commandPool = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
 
         return VK_SUCCESS;
@@ -1100,12 +1118,21 @@ class VulkanLayer {
         auto handle = getHandle(device);
         auto res = handle->loader->vkCreateDescriptorSetLayout(device, createInfo, allocator, setLayout);
 
-        if (res == VK_SUCCESS) {
-            scopedMutex l(globalMutex);
-            descriptorSetLayoutMap[*setLayout] = std::make_shared<DescriptorSetLayout>(createInfo);
+        if (res != VK_SUCCESS) {
+            return res;
         }
 
-        return res;
+        try {
+            auto created = std::make_shared<DescriptorSetLayout>(createInfo);
+            scopedMutex l(globalMutex);
+            descriptorSetLayoutMap[*setLayout] = std::move(created);
+        } catch (const std::bad_alloc &) {
+            handle->loader->vkDestroyDescriptorSetLayout(device, *setLayout, allocator);
+            *setLayout = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+
+        return VK_SUCCESS;
     }
 
     static void VKAPI_CALL vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout descriptorSetLayout,
@@ -1132,7 +1159,8 @@ class VulkanLayer {
             return result;
         }
 
-        {
+        uint32_t registeredCount = 0;
+        try {
             scopedMutex l(globalMutex);
 
             uint32_t queueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1140,10 +1168,22 @@ class VulkanLayer {
                 queueFamilyIndex = it->second->queueFamilyIndex;
             }
 
-            for (unsigned int i = 0; i < allocateInfo->commandBufferCount; i++) {
-                commandBufferMap[commandBuffers[i]] = std::make_shared<CommandBufferImpl>(
-                    handle, commandBuffers[i], allocateInfo->commandPool, queueFamilyIndex);
+            for (; registeredCount < allocateInfo->commandBufferCount; ++registeredCount) {
+                auto *const commandBuffer = commandBuffers[registeredCount];
+                commandBufferMap[commandBuffer] = std::make_shared<CommandBufferImpl>(
+                    handle, commandBuffer, allocateInfo->commandPool, queueFamilyIndex);
             }
+        } catch (const std::bad_alloc &) {
+            {
+                scopedMutex l(globalMutex);
+                for (uint32_t i = 0; i < registeredCount; ++i) {
+                    commandBufferMap.erase(commandBuffers[i]);
+                }
+            }
+            handle->loader->vkFreeCommandBuffers(device, allocateInfo->commandPool, allocateInfo->commandBufferCount,
+                                                 commandBuffers);
+            std::fill_n(commandBuffers, allocateInfo->commandBufferCount, VK_NULL_HANDLE);
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
 
         return VK_SUCCESS;

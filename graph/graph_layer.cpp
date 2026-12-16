@@ -11,6 +11,7 @@
 #include "mlel/vulkan_layer.hpp"
 
 #include "compute_graph_op.hpp"
+#include "descriptor_set_allocation.hpp"
 #include "graph_ext_inst_registry.hpp"
 #include "graph_log.hpp"
 #include "graph_pass_ext_inst.hpp"
@@ -1642,20 +1643,15 @@ class GraphLayer : public VulkanLayerImpl {
     static VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device,
                                                         const VkDescriptorSetAllocateInfo *allocateInfo,
                                                         VkDescriptorSet *descriptorSets) {
-        auto deviceHandle = VulkanLayerImpl::getHandle(device);
-        auto res = deviceHandle->loader->vkAllocateDescriptorSets(device, allocateInfo, descriptorSets);
-
-        if (res == VK_SUCCESS) {
-            scopedMutex l(globalMutex);
-
-            for (uint32_t i = 0; i < allocateInfo->descriptorSetCount; i++) {
-                const auto descriptorSetLayout = VulkanLayerImpl::getHandle(allocateInfo->pSetLayouts[i]);
-                deviceHandle->descriptorSetMap[descriptorSets[i]] =
-                    std::make_shared<DataGraphDescriptorSet>(descriptorSetLayout);
-            }
-        }
-
-        return res;
+        const auto deviceHandle = VulkanLayerImpl::getHandle(device);
+        return allocateGraphDescriptorSets(
+            deviceHandle->descriptorSetMap, globalMutex, allocateInfo, descriptorSets,
+            [](VkDescriptorSetLayout layout) {
+                return std::make_shared<DataGraphDescriptorSet>(VulkanLayerImpl::getHandle(layout));
+            },
+            [&](const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *sets) {
+                return deviceHandle->loader->vkAllocateDescriptorSets(device, info, sets);
+            });
     }
 
     static VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescriptorPool descriptorPool,
@@ -1974,15 +1970,23 @@ class GraphLayer : public VulkanLayerImpl {
     static VkResult VKAPI_CALL vkCreateTensorViewARM(VkDevice device, const VkTensorViewCreateInfoARM *createInfo,
                                                      const VkAllocationCallbacks *allocator,
                                                      VkTensorViewARM *tensorView) {
+        *tensorView = VK_NULL_HANDLE;
         auto deviceHandle = VulkanLayerImpl::getHandle(device);
-        auto res = deviceHandle->loader->vkCreateTensorViewARM(device, createInfo, allocator, tensorView);
-
-        if (res == VK_SUCCESS) {
+        VkTensorViewARM view = VK_NULL_HANDLE;
+        const auto result = deviceHandle->loader->vkCreateTensorViewARM(device, createInfo, allocator, &view);
+        if (result != VK_SUCCESS) {
+            return result;
+        }
+        try {
             scopedMutex l(globalMutex);
-            deviceHandle->tensorViewMap[*tensorView] = std::make_shared<TensorView>(createInfo);
+            deviceHandle->tensorViewMap[view] = std::make_shared<TensorView>(createInfo);
+        } catch (const std::bad_alloc &) {
+            deviceHandle->loader->vkDestroyTensorViewARM(device, view, allocator);
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
 
-        return res;
+        *tensorView = view;
+        return VK_SUCCESS;
     }
 
     static void VKAPI_CALL vkDestroyTensorViewARM(VkDevice device, VkTensorViewARM tensorView,
