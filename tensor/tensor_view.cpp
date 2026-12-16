@@ -16,8 +16,11 @@ VkResult TensorViewARM::create(const Device &dev, const VkTensorViewCreateInfoAR
 }
 
 void TensorViewARM::destroy(const Device &dev, const VkAllocationCallbacks *pAllocator) {
-    m_descriptor->destroy(dev, pAllocator);
-    destroyObject(pAllocator, m_descriptor);
+    if (m_descriptor) {
+        m_descriptor->destroy(dev, pAllocator);
+        destroyObject(pAllocator, m_descriptor);
+        m_descriptor = nullptr;
+    }
 }
 
 VkBuffer TensorViewARM::getDescriptorBuffer(const Device &dev) const {

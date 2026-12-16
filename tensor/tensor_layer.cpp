@@ -229,15 +229,22 @@ class TensorLayer : public VulkanLayerImpl {
 
     static VkResult VKAPI_CALL vkCreateTensorARM(VkDevice device, const VkTensorCreateInfoARM *createInfo,
                                                  const VkAllocationCallbacks *allocator, VkTensorARM *tensor) {
+        *tensor = VK_NULL_HANDLE;
         if (!hasValidTensorDescription(createInfo)) {
             tensorLog(Severity::Error) << "Unsupported tensor creation description" << std::endl;
-            *tensor = VK_NULL_HANDLE;
             return VK_ERROR_VALIDATION_FAILED;
         }
-        auto *tensorARM = allocateObject<TensorARM>(allocator);
+        const auto deviceHandle = VulkanLayerImpl::getHandle(device);
+        TensorARM *tensorARM = nullptr;
         VkResult result;
         try {
-            result = tensorARM->create(*VulkanLayerImpl::getHandle(device), *createInfo, allocator);
+            tensorARM = allocateObject<TensorARM>(allocator);
+            result = tensorARM->create(*deviceHandle, *createInfo, allocator);
+        } catch (const std::bad_alloc &) {
+            if (tensorARM) {
+                tensorARM->destroy(*deviceHandle, allocator);
+            }
+            result = VK_ERROR_OUT_OF_HOST_MEMORY;
         } catch (const std::invalid_argument &error) {
             tensorLog(Severity::Error) << error.what() << std::endl;
             result = VK_ERROR_VALIDATION_FAILED;
@@ -246,8 +253,9 @@ class TensorLayer : public VulkanLayerImpl {
             result = VK_ERROR_UNKNOWN;
         }
         if (result != VK_SUCCESS) {
-            *tensor = VK_NULL_HANDLE;
-            destroyObject(allocator, tensorARM);
+            if (tensorARM) {
+                destroyObject(allocator, tensorARM);
+            }
             return result;
         }
         *tensor = reinterpret_cast<VkTensorARM>(tensorARM);
@@ -270,10 +278,21 @@ class TensorLayer : public VulkanLayerImpl {
     static VkResult VKAPI_CALL vkCreateTensorViewARM(VkDevice device, const VkTensorViewCreateInfoARM *createInfo,
                                                      const VkAllocationCallbacks *allocator,
                                                      VkTensorViewARM *tensorView) {
-        auto *tensorViewARM = allocateObject<TensorViewARM>(allocator);
-        VkResult result = tensorViewARM->create(*VulkanLayerImpl::getHandle(device), createInfo, allocator);
+        *tensorView = VK_NULL_HANDLE;
+        const auto deviceHandle = VulkanLayerImpl::getHandle(device);
+        TensorViewARM *tensorViewARM = nullptr;
+        VkResult result;
+        try {
+            tensorViewARM = allocateObject<TensorViewARM>(allocator);
+            result = tensorViewARM->create(*deviceHandle, createInfo, allocator);
+        } catch (const std::bad_alloc &) {
+            result = VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         if (result != VK_SUCCESS) {
-            destroyObject(allocator, tensorViewARM);
+            if (tensorViewARM) {
+                tensorViewARM->destroy(*deviceHandle, allocator);
+                destroyObject(allocator, tensorViewARM);
+            }
             return result;
         }
         *tensorView = reinterpret_cast<VkTensorViewARM>(tensorViewARM);

@@ -57,8 +57,14 @@ template <class T> struct Allocator {
 };
 
 template <class T, class... Args> T *allocateObject(const VkAllocationCallbacks *callbacks, Args &&...args) {
-    auto object = static_cast<T *>((Allocator<T>{callbacks}).allocate(1));
-    new (object) T(std::forward<Args>(args)...);
+    Allocator<T> allocator{callbacks};
+    auto *object = allocator.allocate(1);
+    try {
+        new (object) T(std::forward<Args>(args)...);
+    } catch (...) {
+        allocator.deallocate(object, 1);
+        throw;
+    }
     return object;
 }
 

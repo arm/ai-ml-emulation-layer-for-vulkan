@@ -29,10 +29,12 @@ VkResult TensorDescriptor::create(const Device &dev, const VkTensorViewCreateInf
         0,
         nullptr,
     };
-    result = dev.loader->vkCreateBuffer(dev.device, &bufferCreateInfo, allocator, &m_buffer);
+    VkBuffer buffer;
+    result = dev.loader->vkCreateBuffer(dev.device, &bufferCreateInfo, allocator, &buffer);
     if (result != VK_SUCCESS) {
         return result;
     }
+    m_buffer = buffer;
     // allocate memory
     VkMemoryRequirements memoryRequirements;
     dev.loader->vkGetBufferMemoryRequirements(dev.device, m_buffer, &memoryRequirements);
@@ -46,11 +48,12 @@ VkResult TensorDescriptor::create(const Device &dev, const VkTensorViewCreateInf
         memoryRequirements.size,
         memoryTypeIndex,
     };
-    result = dev.loader->vkAllocateMemory(dev.device, &allocInfo, allocator, &m_memory);
+    VkDeviceMemory memory;
+    result = dev.loader->vkAllocateMemory(dev.device, &allocInfo, allocator, &memory);
     if (result != VK_SUCCESS) {
-        dev.loader->vkDestroyBuffer(dev.device, m_buffer, allocator);
         return result;
     }
+    m_memory = memory;
     result = dev.loader->vkBindBufferMemory(dev.device, m_buffer, m_memory, 0);
     return result;
 }

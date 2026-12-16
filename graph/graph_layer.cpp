@@ -1282,6 +1282,7 @@ class GraphLayer : public VulkanLayerImpl {
         if (!createInfo || !session) {
             return VK_ERROR_UNKNOWN;
         }
+        *session = VK_NULL_HANDLE;
 
         auto deviceHandle = VulkanLayerImpl::getHandle(device);
         auto pipelineImpl = getHandle(deviceHandle, createInfo->dataGraphPipeline);
@@ -1300,8 +1301,19 @@ class GraphLayer : public VulkanLayerImpl {
             graphLog(Severity::Error) << "OF cache create flag is invalid for non-OF pipelines" << std::endl;
             return VK_ERROR_UNKNOWN;
         }
-        *session = reinterpret_cast<VkDataGraphPipelineSessionARM>(
-            allocateObject<DataGraphPipelineSessionARM>(callbacks, deviceHandle, pipelineImpl, createInfo->flags));
+        try {
+            *session = reinterpret_cast<VkDataGraphPipelineSessionARM>(
+                allocateObject<DataGraphPipelineSessionARM>(callbacks, deviceHandle, pipelineImpl, createInfo->flags));
+        } catch (const std::bad_alloc &) {
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        } catch (const std::exception &error) {
+            graphLog(Severity::Error) << "Graph pipeline session creation failed: " << error.what() << std::endl;
+            return VK_ERROR_UNKNOWN;
+        } catch (...) {
+            graphLog(Severity::Error) << "Graph pipeline session creation failed with an unknown exception"
+                                      << std::endl;
+            return VK_ERROR_UNKNOWN;
+        }
 
         return VK_SUCCESS;
     }

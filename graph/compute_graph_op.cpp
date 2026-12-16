@@ -491,7 +491,11 @@ VkDescriptorPool ComputePipelineLayout::createDescriptorPool(const uint32_t set)
     };
 
     VkDescriptorPool pool;
-    if (loader->vkCreateDescriptorPool(device, &descriptorPoolCreateInfo, nullptr, &pool) != VK_SUCCESS) {
+    const auto result = loader->vkCreateDescriptorPool(device, &descriptorPoolCreateInfo, nullptr, &pool);
+    if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw std::bad_alloc();
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate descriptor pool");
     }
 
@@ -531,8 +535,15 @@ void ComputePipelineLayout::makeDescriptorSets(ComputeDescriptorSetMap &mapping,
         }
 
         auto *vkDescriptorPool = createDescriptorPool(set);
-        mapping[{pipelineLayout, set}] = std::make_shared<ComputeDescriptorSet>(
-            loader, device, vkDescriptorPool, createDescriptorSet(vkDescriptorPool, set), bindingIt->second);
+        std::shared_ptr<ComputeDescriptorSet> descriptorSet;
+        try {
+            descriptorSet = std::make_shared<ComputeDescriptorSet>(
+                loader, device, vkDescriptorPool, createDescriptorSet(vkDescriptorPool, set), bindingIt->second);
+        } catch (...) {
+            loader->vkDestroyDescriptorPool(device, vkDescriptorPool, nullptr);
+            throw;
+        }
+        mapping[{pipelineLayout, set}] = std::move(descriptorSet);
     }
 }
 
@@ -548,7 +559,11 @@ VkDescriptorSet ComputePipelineLayout::createDescriptorSet(const VkDescriptorPoo
     };
 
     VkDescriptorSet descriptorSet;
-    if (loader->vkAllocateDescriptorSets(device, &descriptorSetAllocInfo, &descriptorSet) != VK_SUCCESS) {
+    const auto result = loader->vkAllocateDescriptorSets(device, &descriptorSetAllocInfo, &descriptorSet);
+    if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw std::bad_alloc();
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate descriptor set");
     }
 
@@ -2276,8 +2291,8 @@ void GraphPipeline::makeConstTensor(const VkDataGraphPipelineConstantARM &consta
     auto *const deviceMemory = uploadConstantData(constant.pConstantData, tensorDescriptor->getSize(),
                                                   tensorDescriptor->getMemoryRequirements());
 
-    (void)tensor->bindTensorMemory(deviceMemory, 0);
     constantsDeviceMemory.push_back(deviceMemory);
+    (void)tensor->bindTensorMemory(deviceMemory, 0);
     constTensorMap[constant.id] = std::move(tensor);
 }
 
@@ -2341,6 +2356,10 @@ VkDeviceMemory GraphPipeline::uploadConstantData(const void *data, const size_t 
     void *dst;
     auto ret = loader->vkMapMemory(device, deviceMemory, 0, VK_WHOLE_SIZE, {}, &dst);
     if (ret != VK_SUCCESS) {
+        loader->vkFreeMemory(device, deviceMemory, nullptr);
+        if (ret == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            throw std::bad_alloc();
+        }
         throw std::runtime_error("Failed to memory map memory for constant tensor");
     }
 
@@ -2432,8 +2451,8 @@ GraphPipeline::makeConstCompositeTensor(const VkFormat format, std::vector<int64
     auto *const deviceMemory =
         uploadConstantData(data, tensorDescriptor->getSize(), tensorDescriptor->getMemoryRequirements());
 
-    (void)tensor->bindTensorMemory(deviceMemory, 0);
     constantsDeviceMemory.push_back(deviceMemory);
+    (void)tensor->bindTensorMemory(deviceMemory, 0);
     compositeTensors.emplace_back(std::move(tensor));
 
     return tensorDescriptor;

@@ -109,27 +109,35 @@ TensorDescriptor::TensorDescriptor(const std::shared_ptr<VULKAN_HPP_NAMESPACE::d
       strides{createStrides(_tensorDescription)} {}
 
 std::shared_ptr<Tensor> TensorDescriptor::makeTensor(const std::shared_ptr<TensorDescriptor> &_this) {
-    auto *tensorARM = _this->createTensorARM();
-    auto *tensorViewARM = _this->createTensorViewARM(tensorARM, _this->format);
-    auto tensor = std::make_shared<Tensor>(_this->loader, _this->device, _this, tensorARM, tensorViewARM);
-
-    graphLog(Severity::Debug) << "Create tensor. tensor=" << tensor << ' ' << *tensor << std::endl;
-
-    return tensor;
+    return makeTensorWithView(_this, _this->createTensorARM());
 }
 
 #ifdef VK_ARM_tensors2
 std::shared_ptr<Tensor> TensorDescriptor::makeTensor(const std::shared_ptr<TensorDescriptor> &_this,
                                                      const VkBlockScaledTensorDescriptionARM &description) {
-    auto *tensorARM = _this->createTensorARM(description);
-    auto *tensorViewARM = _this->createTensorViewARM(tensorARM, _this->format);
-    auto tensor = std::make_shared<Tensor>(_this->loader, _this->device, _this, tensorARM, tensorViewARM);
+    return makeTensorWithView(_this, _this->createTensorARM(description));
+}
+#endif
+
+std::shared_ptr<Tensor> TensorDescriptor::makeTensorWithView(const std::shared_ptr<TensorDescriptor> &_this,
+                                                             VkTensorARM tensorARM) {
+    VkTensorViewARM tensorViewARM = VK_NULL_HANDLE;
+    std::shared_ptr<Tensor> tensor;
+    try {
+        tensorViewARM = _this->createTensorViewARM(tensorARM, _this->format);
+        tensor = std::make_shared<Tensor>(_this->loader, _this->device, _this, tensorARM, tensorViewARM);
+    } catch (...) {
+        if (tensorViewARM != VK_NULL_HANDLE) {
+            _this->loader->vkDestroyTensorViewARM(_this->device, tensorViewARM, nullptr);
+        }
+        _this->loader->vkDestroyTensorARM(_this->device, tensorARM, nullptr);
+        throw;
+    }
 
     graphLog(Severity::Debug) << "Create tensor. tensor=" << tensor << ' ' << *tensor << std::endl;
 
     return tensor;
 }
-#endif
 
 VkFormat TensorDescriptor::getFormat() const { return format; }
 
@@ -383,7 +391,11 @@ VkTensorARM TensorDescriptor::createTensorARM(const VkTensorDescriptionARM &desc
         &queueFamilyIndex,                        // queue family indices
     };
     VkTensorARM tensor;
-    if (loader->vkCreateTensorARM(device, &createInfo, nullptr, &tensor) != VK_SUCCESS) {
+    const auto result = loader->vkCreateTensorARM(device, &createInfo, nullptr, &tensor);
+    if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw std::bad_alloc();
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to create tensor.");
     }
     return tensor;
@@ -402,7 +414,11 @@ VkTensorARM TensorDescriptor::createTensorARM(const VkBlockScaledTensorDescripti
         &queueFamilyIndex,                        // queue family indices
     };
     VkTensorARM tensor;
-    if (loader->vkCreateTensorARM(device, &createInfo, nullptr, &tensor) != VK_SUCCESS) {
+    const auto result = loader->vkCreateTensorARM(device, &createInfo, nullptr, &tensor);
+    if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw std::bad_alloc();
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to create tensor.");
     }
     return tensor;
@@ -419,7 +435,11 @@ VkTensorViewARM TensorDescriptor::createTensorViewARM(const VkTensorARM tensor, 
     };
 
     VkTensorViewARM tensorView;
-    if (loader->vkCreateTensorViewARM(device, &tensorViewCreateInfo, nullptr, &tensorView) != VK_SUCCESS) {
+    const auto result = loader->vkCreateTensorViewARM(device, &tensorViewCreateInfo, nullptr, &tensorView);
+    if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw std::bad_alloc();
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to create tensor view.");
     }
 

@@ -21,6 +21,8 @@ class TensorDescriptor {
     TensorDescriptor(const TensorDescriptor &) = delete;
     TensorDescriptor &operator=(const TensorDescriptor &) = delete;
 
+    // Call destroy() even if create() fails. It releases any resources
+    // that create() acquired before the failure.
     VkResult create(const Device &dev, const VkTensorViewCreateInfoARM *createInfo,
                     const VkAllocationCallbacks *allocator);
     void destroy(const Device &dev, const VkAllocationCallbacks *pAllocator);
