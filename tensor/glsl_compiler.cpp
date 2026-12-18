@@ -76,7 +76,7 @@ std::vector<uint32_t> glslToSpirv(const std::string &glsl) {
 
     if (!glslang_program_link(program, GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT)) {
         tensorLog(Severity::Error) << StringLineNumber(glsl);
-        throw std::runtime_error(std::string("Failed to link program: ") + glslang_shader_get_info_log(shader));
+        throw std::runtime_error(std::string("Failed to link program: ") + glslang_program_get_info_log(program));
     }
 
     glslang_program_SPIRV_generate(program, input.stage);
