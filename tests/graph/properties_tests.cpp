@@ -146,8 +146,19 @@ TEST_F(MLEmulationLayerGraphForVulkan, TosaEngineOperationProperties) {
     ASSERT_EQ(tosaProperties.profileCount, 1u);
     ASSERT_NE(tosaProperties.pProfiles, nullptr);
     ASSERT_EQ(tosaProperties.pProfiles[0].qualityFlags, VK_DATA_GRAPH_TOSA_QUALITY_CONFORMANT_ARM);
-    ASSERT_EQ(tosaProperties.extensionCount, 0u);
-    ASSERT_EQ(tosaProperties.pExtensions, nullptr);
+
+    const auto features =
+        vkPhysicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDevice16BitStorageFeatures>();
+    if (features.get<vk::PhysicalDeviceFeatures2>().features.shaderInt16 &&
+        features.get<vk::PhysicalDevice16BitStorageFeatures>().storageBuffer16BitAccess) {
+        ASSERT_EQ(tosaProperties.extensionCount, 1u);
+        ASSERT_NE(tosaProperties.pExtensions, nullptr);
+        EXPECT_STREQ(tosaProperties.pExtensions[0].name, "EXT-INT16");
+        EXPECT_EQ(tosaProperties.pExtensions[0].qualityFlags, VK_DATA_GRAPH_TOSA_QUALITY_CONFORMANT_ARM);
+    } else {
+        EXPECT_EQ(tosaProperties.extensionCount, 0u);
+        EXPECT_EQ(tosaProperties.pExtensions, nullptr);
+    }
     ASSERT_EQ(tosaProperties.level, VK_DATA_GRAPH_TOSA_LEVEL_8K_ARM);
 }
 

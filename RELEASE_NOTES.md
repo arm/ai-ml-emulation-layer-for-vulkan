@@ -11,6 +11,11 @@
 
 ## Version 0.12.0 – *Experimental MXFP & Direct Tensor Shader Lowering*
 
+### TOSA 1.0 Support
+
+- Advertised the TOSA `EXT-INT16` extension as conformant on Vulkan® devices
+  that support both `shaderInt16` and `storageBuffer16BitAccess`.
+
 ### Experimental Operator Support
 
 - Added opt-in support for the `TOSA.1x.1` SPIR-V™ import through the existing
