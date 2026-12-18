@@ -18,11 +18,16 @@ foreach(INPUT_FILE IN LISTS ARGS_INPUT_FILES)
     get_filename_component(NAME "${INPUT_FILE}" NAME_WE)
     file(SIZE "${INPUT_FILE}" SIZE)
     math(EXPR WORD_COUNT "${SIZE} / 4")
-    string(APPEND DECLARATIONS "extern const uint32_t ${NAME}[];\n")
-    string(APPEND ENTRIES "    {\"${NAME}\", {precompiled::${NAME}, ${WORD_COUNT}}},\n")
+    # The linker extracts only referenced shader arrays from the static archive.
+    file(SHA256 "${INPUT_FILE}" DIGEST)
+    if(NOT DEFINED MODULE_${DIGEST})
+        set(MODULE_${DIGEST} "${NAME}")
+        string(APPEND DECLARATIONS "extern const uint32_t ${NAME}[];\n")
+    endif()
+    string(APPEND ENTRIES "    {\"${NAME}\", {precompiled::${MODULE_${DIGEST}}, ${WORD_COUNT}}},\n")
 endforeach()
 
-# Preserve the timestamp when only shader contents, rather than names or sizes, change.
+# Preserve the timestamp when the keys, referenced arrays and sizes stay the same.
 file(CONFIGURE OUTPUT "${ARGS_OUTPUT_FILE}" CONTENT "#include \"precompiled_shaders.hpp\"
 
 namespace mlsdk::el::compute {

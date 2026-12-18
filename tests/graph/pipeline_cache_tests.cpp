@@ -253,6 +253,16 @@ TEST(PipelineCache, EmbeddedModulesValidateForVulkan) {
     }
 }
 
+TEST(PipelineCache, IdenticalModulesShareStorage) {
+    std::map<std::string_view, const uint32_t *> storage;
+    for (const auto &[name, module] : precompiledSpirvModules) {
+        const auto &[words, size] = module;
+        const std::string_view bytes{reinterpret_cast<const char *>(words), size * sizeof(*words)};
+        const auto it = storage.emplace(bytes, words).first;
+        EXPECT_EQ(it->second, words) << name;
+    }
+}
+
 TEST(PipelineCache, MotionShadersAvailableWithoutGlslCompilation) {
     const auto cache = std::make_shared<PipelineCache>(nullptr, 0, VK_NULL_HANDLE);
     // Keep expectations independent of the build's shader list so an omitted

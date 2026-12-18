@@ -2,6 +2,13 @@
 
 ---
 
+## Unreleased
+
+### Performance
+
+- Reduced the graph layer binary size by storing identical precompiled shaders
+  once across operator variants.
+
 ## Version 0.12.0 – *Experimental MXFP & Direct Tensor Shader Lowering*
 
 ### Experimental Operator Support
