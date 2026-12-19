@@ -96,8 +96,8 @@ createDevice(vk::raii::Instance &instance, const std::vector<const char *> &enab
         }
         auto deviceExtensions = enabledExtensions;
         const auto extensionProperties = physicalDevice.enumerateDeviceExtensionProperties();
-        if (mlsdk::el::utils::hasExtension(extensionProperties, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
-            deviceExtensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+        if (mlsdk::el::utils::hasExtension(extensionProperties, "VK_KHR_portability_subset")) {
+            deviceExtensions.push_back("VK_KHR_portability_subset");
         }
 
         // Verify that device supports all enabled extensions
@@ -450,8 +450,8 @@ TEST(MLEmulationLayerForVulkan, TensorDynamicIndexingEnablesUniformBufferFeature
         }
         std::vector<const char *> extensions{VK_ARM_TENSORS_EXTENSION_NAME};
         if (mlsdk::el::utils::hasExtension(physicalDevice.enumerateDeviceExtensionProperties(),
-                                           VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
-            extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+                                           "VK_KHR_portability_subset")) {
+            extensions.push_back("VK_KHR_portability_subset");
         }
         const auto spirv = compileGlsl(R"(
 #version 460
@@ -530,8 +530,8 @@ TEST(MLEmulationLayerForVulkan, TensorNonUniformIndexingEnablesUniformBufferFeat
         }
         std::vector<const char *> extensions{VK_ARM_TENSORS_EXTENSION_NAME};
         if (mlsdk::el::utils::hasExtension(physicalDevice.enumerateDeviceExtensionProperties(),
-                                           VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
-            extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+                                           "VK_KHR_portability_subset")) {
+            extensions.push_back("VK_KHR_portability_subset");
         }
         for (const bool dynamicIndexing : {false, true}) {
             if (dynamicIndexing && !tensorFeatures.shaderStorageTensorArrayDynamicIndexing) {
@@ -632,8 +632,8 @@ TEST(MLEmulationLayerForVulkan, TensorUpdateAfterBindEnablesUniformBufferFeature
         }
         std::vector<const char *> extensions{VK_ARM_TENSORS_EXTENSION_NAME};
         if (mlsdk::el::utils::hasExtension(physicalDevice.enumerateDeviceExtensionProperties(),
-                                           VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
-            extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+                                           "VK_KHR_portability_subset")) {
+            extensions.push_back("VK_KHR_portability_subset");
         }
         enum class FeatureSource { Vulkan12, DescriptorIndexing, None };
         for (const auto featureSource :
