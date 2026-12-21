@@ -9,6 +9,10 @@
 - Reduced the graph layer binary size by storing identical precompiled shaders
   once across operator variants.
 
+### Build, Packaging & Dependencies
+
+- Enabled link-time optimization for Release builds on all platforms when the toolchain supports it.
+
 ## Version 0.12.0 – *Experimental MXFP & Direct Tensor Shader Lowering*
 
 ### Experimental Operator Support

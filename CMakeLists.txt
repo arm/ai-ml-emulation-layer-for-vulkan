@@ -69,6 +69,13 @@ endfunction()
 # Vulkan and SPIR-V dependencies
 ###############################################################################
 
+if(NOT VMEL_ENABLE_COVERAGE
+        AND NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION
+        AND NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE LANGUAGES C CXX)
+endif()
+
 include(vulkan-headers)
 include(spirv-headers)
 include(spirv-tools)
