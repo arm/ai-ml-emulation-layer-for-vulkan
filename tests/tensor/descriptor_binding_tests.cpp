@@ -83,6 +83,37 @@ template <typename Handle> Handle fakeHandle(uintptr_t value) {
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL instanceProc(VkInstance, const char *) { return nullptr; }
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice, const char *) { return nullptr; }
 
+TEST(TensorDescriptors, TranslatesNullTensorDescriptorArray) {
+    using namespace mlsdk::el::layer;
+    const auto instance = std::make_shared<Instance>(VK_NULL_HANDLE, instanceProc, nullptr, nullptr, nullptr);
+    const auto physical = std::make_shared<PhysicalDevice>(instance, VK_NULL_HANDLE);
+    const Device device(physical, VK_NULL_HANDLE, instanceProc, deviceProc, nullptr);
+    const std::array<VkTensorViewARM, 2> views{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    const VkWriteDescriptorSetTensorARM tensors{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_TENSOR_ARM, nullptr,
+                                                static_cast<uint32_t>(views.size()), views.data()};
+    const auto set = fakeHandle<VkDescriptorSet>(7);
+    const VkWriteDescriptorSet input{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &tensors, set,     3,      4, 2,
+                                     VK_DESCRIPTOR_TYPE_TENSOR_ARM,          nullptr,  nullptr, nullptr};
+
+    const auto [writes, bufferInfos, imageInfos] =
+        descriptor_binding::substituteTensorWriteDescriptorSet(device, 1, &input);
+    ASSERT_EQ(writes.size(), views.size());
+    for (size_t i = 0; i < writes.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto &write = writes[i];
+        EXPECT_EQ(write.dstSet, set);
+        EXPECT_EQ(write.dstBinding, input.dstBinding);
+        EXPECT_EQ(write.dstArrayElement, input.dstArrayElement + i);
+        EXPECT_EQ(write.descriptorCount, 1u);
+        EXPECT_EQ(write.descriptorType, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+        EXPECT_EQ(write.pNext, nullptr);
+        ASSERT_NE(write.pBufferInfo, nullptr);
+        EXPECT_EQ(write.pBufferInfo->buffer, VK_NULL_HANDLE);
+        EXPECT_EQ(write.pBufferInfo->offset, 0u);
+        EXPECT_EQ(write.pBufferInfo->range, VK_WHOLE_SIZE);
+    }
+}
+
 TEST(TensorDescriptors, TranslatesAliasedImageArraysInOneBatch) {
     using namespace mlsdk::el::layer;
     const auto instance = std::make_shared<Instance>(VK_NULL_HANDLE, instanceProc, nullptr, nullptr, nullptr);
