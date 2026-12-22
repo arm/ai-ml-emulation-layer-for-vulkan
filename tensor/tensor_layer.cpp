@@ -876,8 +876,8 @@ class TensorLayer : public VulkanLayerImpl {
 
         loadVkStructureList(const_cast<VkMemoryAllocateInfo *>(pAllocateInfo), originalAllocateChain);
         if (result == VK_SUCCESS) {
-            scopedMutex l(globalMutex);
             try {
+                scopedMutex l(globalMutex);
                 handle->allocationSizes[*pMemory] = pAllocateInfo->allocationSize;
             } catch (const std::bad_alloc &) {
                 handle->loader->vkFreeMemory(device, *pMemory, pAllocator);

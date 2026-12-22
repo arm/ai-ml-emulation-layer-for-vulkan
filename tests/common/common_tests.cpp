@@ -11,7 +11,9 @@
 #include "mlel/log.hpp"
 #include "mlel/utils.hpp"
 #include "mlel/vulkan_allocator.hpp"
+#include "mlel/vulkan_layer.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -27,6 +29,77 @@ using namespace mlsdk::el::log;
 using namespace mlsdk::el::utils;
 
 namespace {
+
+constexpr VkLayerProperties rollbackLayerProperties{};
+constexpr std::array<VkExtensionProperties, 0> rollbackExtensions{};
+
+struct CommandBufferRegistrationFailure : mlsdk::el::layer::CommandBuffer {
+    static inline std::array<int, 2> bufferStorage{};
+    static inline unsigned freeCalls = 0;
+
+    CommandBufferRegistrationFailure(const std::shared_ptr<mlsdk::el::layer::Device> &device,
+                                     VkCommandBuffer commandBuffer, VkCommandPool commandPool, uint32_t queueFamily)
+        : CommandBuffer(device, commandBuffer, commandPool, queueFamily) {
+        if (commandBuffer == buffer(1)) {
+            throw std::bad_alloc{};
+        }
+    }
+
+    static VkCommandBuffer buffer(size_t index) { return reinterpret_cast<VkCommandBuffer>(&bufferStorage[index]); }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL allocate(VkDevice, const VkCommandBufferAllocateInfo *info,
+                                                   VkCommandBuffer *output) {
+        EXPECT_EQ(info->commandBufferCount, bufferStorage.size());
+        output[0] = buffer(0);
+        output[1] = buffer(1);
+        return VK_SUCCESS;
+    }
+
+    static VKAPI_ATTR void VKAPI_CALL free(VkDevice, VkCommandPool, uint32_t count, const VkCommandBuffer *buffers) {
+        ++freeCalls;
+        ASSERT_EQ(count, bufferStorage.size());
+        EXPECT_EQ(buffers[0], buffer(0));
+        EXPECT_EQ(buffers[1], buffer(1));
+    }
+
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL instanceProcAddr(VkInstance, const char *) { return nullptr; }
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceProcAddr(VkDevice, const char *) { return nullptr; }
+};
+
+struct RollbackTestLayer
+    : mlsdk::el::layer::VulkanLayer<rollbackLayerProperties, rollbackExtensions, rollbackExtensions,
+                                    mlsdk::el::layer::Device, CommandBufferRegistrationFailure> {
+    using VulkanLayer::commandBufferMap;
+    using VulkanLayer::deviceMap;
+};
+
+TEST(MLEmulationLayerAllocator, RollsBackCommandBufferBatchWhenRegistrationFails) {
+    using Mock = CommandBufferRegistrationFailure;
+    using namespace mlsdk::el::layer;
+
+    int deviceStorage = 0;
+    const auto deviceHandle = reinterpret_cast<VkDevice>(&deviceStorage);
+    const auto instance = std::make_shared<Instance>(VK_NULL_HANDLE, Mock::instanceProcAddr, nullptr, nullptr, nullptr);
+    const auto physical = std::make_shared<PhysicalDevice>(instance, VK_NULL_HANDLE);
+    const auto device =
+        std::make_shared<Device>(physical, deviceHandle, Mock::instanceProcAddr, Mock::deviceProcAddr, nullptr);
+    device->loader->vkAllocateCommandBuffers = Mock::allocate;
+    device->loader->vkFreeCommandBuffers = Mock::free;
+    RollbackTestLayer::deviceMap.emplace(deviceHandle, device);
+
+    Mock::freeCalls = 0;
+    const VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, VK_NULL_HANDLE,
+                                           VK_COMMAND_BUFFER_LEVEL_PRIMARY, 2};
+    std::array<VkCommandBuffer, 2> buffers{Mock::buffer(0), Mock::buffer(1)};
+
+    EXPECT_EQ(RollbackTestLayer::vkAllocateCommandBuffers(deviceHandle, &info, buffers.data()),
+              VK_ERROR_OUT_OF_HOST_MEMORY);
+    EXPECT_EQ(Mock::freeCalls, 1u);
+    EXPECT_EQ(buffers[0], VK_NULL_HANDLE);
+    EXPECT_EQ(buffers[1], VK_NULL_HANDLE);
+    EXPECT_TRUE(RollbackTestLayer::commandBufferMap.empty());
+    RollbackTestLayer::deviceMap.erase(deviceHandle);
+}
 
 TEST(MLEmulationLayerAllocator, FreesStorageWhenConstructorThrows) {
     struct ThrowingObject {
