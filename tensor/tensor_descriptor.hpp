@@ -10,6 +10,8 @@
 #include "tensor_descriptor_layout.hpp"
 #include <vulkan/vulkan.hpp>
 
+#include <optional>
+
 namespace mlsdk::el::layer {
 
 class TensorDescriptor {
@@ -21,13 +23,16 @@ class TensorDescriptor {
     TensorDescriptor(const TensorDescriptor &) = delete;
     TensorDescriptor &operator=(const TensorDescriptor &) = delete;
 
+    // Call destroy() even if create() fails. It releases any resources
+    // that create() acquired before the failure.
     VkResult create(const Device &dev, const VkTensorViewCreateInfoARM *createInfo,
                     const VkAllocationCallbacks *allocator);
     void destroy(const Device &dev, const VkAllocationCallbacks *pAllocator);
     VkBuffer getTensorDescriptorBuffer(const Device &dev, VkTensorARM tensorHandle);
+    static std::optional<uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperties &memoryProperties,
+                                                  uint32_t typeFilter);
 
   private:
-    uint32_t findMemoryType(const Device &dev, uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkDeviceMemory m_memory = VK_NULL_HANDLE;
     VkBuffer m_buffer = VK_NULL_HANDLE;
 };

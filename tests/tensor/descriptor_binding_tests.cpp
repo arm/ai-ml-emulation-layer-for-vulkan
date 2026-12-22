@@ -7,14 +7,33 @@
 #include <gtest/gtest.h>
 
 #include "descriptor_binding.hpp"
+#include "tensor_descriptor.hpp"
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
 namespace {
+
+TEST(TensorDescriptors, RequiresAllowedHostVisibleAndCoherentMemory) {
+    using mlsdk::el::layer::TensorDescriptor;
+    VkPhysicalDeviceMemoryProperties properties{};
+    properties.memoryTypeCount = 3;
+    properties.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    properties.memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    properties.memoryTypes[2].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+    EXPECT_EQ(TensorDescriptor::findMemoryType(properties, 0b111u), std::optional<uint32_t>{2u});
+    EXPECT_EQ(TensorDescriptor::findMemoryType(properties, 0b011u), std::nullopt);
+
+    properties.memoryTypes[0].propertyFlags |= VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    EXPECT_EQ(TensorDescriptor::findMemoryType(properties, 0b001u), std::optional<uint32_t>{0u});
+}
 
 TEST(TensorDescriptors, NonTensorBindingFlagsAreNotDuplicated) {
     const std::vector<VkDescriptorSetLayoutBinding> bindings{

@@ -18,6 +18,11 @@
 
 - Enabled link-time optimization for Release builds on all platforms when the toolchain supports it.
 
+### Bug Fixes
+
+- Tensor-view creation returns `VK_ERROR_OUT_OF_DEVICE_MEMORY` when no compatible
+  host-visible and host-coherent memory type is available for its descriptor.
+
 ## Version 0.12.0 – *Experimental MXFP & Direct Tensor Shader Lowering*
 
 ### Experimental Operator Support

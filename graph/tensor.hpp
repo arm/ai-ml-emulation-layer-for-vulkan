@@ -110,6 +110,8 @@ class TensorDescriptor {
         std::vector<VkDeviceSize> planeOffsets;
     };
 
+    static std::shared_ptr<Tensor> makeTensorWithView(const std::shared_ptr<TensorDescriptor> &_this,
+                                                      VkTensorARM tensorARM);
     std::vector<VkMemoryRequirements> queryPlaneMemoryRequirements() const;
     VkTensorARM createTensorARM() const;
     std::vector<int64_t> createStrides(const VkTensorDescriptionARM &tensorDescription) const;

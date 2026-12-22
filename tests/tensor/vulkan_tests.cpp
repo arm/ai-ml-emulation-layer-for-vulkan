@@ -4,6 +4,7 @@
  *
  */
 
+#include "allocation_test_utils.hpp"
 #include "memory_planner.hpp"
 #include "mlel/pipeline.hpp"
 #include "mlel/tensor.hpp"
@@ -28,6 +29,29 @@ namespace mlsdk::el::tests {
 using namespace utilities;
 
 namespace {
+
+TEST_F(MLEmulationLayerGraphForVulkan, TensorViewCreationRollsBackHostAllocationFailures) {
+    const auto &vkDevice = &(*device);
+    const auto *dispatch = vkDevice.getDispatcher();
+    const Tensor tensor(device, Shape{vk::Format::eR32Sfloat, {1}});
+    const VkTensorViewCreateInfoARM createInfo{VK_STRUCTURE_TYPE_TENSOR_VIEW_CREATE_INFO_ARM, nullptr, 0,
+                                               static_cast<VkTensorARM>(&tensor), VK_FORMAT_R32_SFLOAT};
+
+    for (const bool failFirst : {true, false}) {
+        SCOPED_TRACE(failFirst ? "view wrapper allocation" : "nested descriptor allocation");
+        SingleAllocation allocation;
+        allocation.failFirst = failFirst;
+        auto callbacks = allocation.callbacks();
+        auto view = reinterpret_cast<VkTensorViewARM>(&allocation);
+
+        EXPECT_EQ(dispatch->vkCreateTensorViewARM(*vkDevice, &createInfo, &callbacks, &view),
+                  VK_ERROR_OUT_OF_HOST_MEMORY);
+        EXPECT_EQ(view, VK_NULL_HANDLE);
+        EXPECT_EQ(allocation.attempts, failFirst ? 1u : 2u);
+        EXPECT_EQ(allocation.frees, failFirst ? 0u : 1u);
+        EXPECT_EQ(allocation.unexpectedFrees, 0u);
+    }
+}
 
 #ifdef VK_ARM_tensors2
 vk::raii::Device createTensors2Device(const std::shared_ptr<Device> &device, bool enable8BitStorage = false) {

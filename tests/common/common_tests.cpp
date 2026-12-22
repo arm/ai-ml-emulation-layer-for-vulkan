@@ -6,13 +6,16 @@
 
 #include <gtest/gtest.h>
 
+#include "allocation_test_utils.hpp"
 #include "mlel/float.hpp"
 #include "mlel/log.hpp"
 #include "mlel/utils.hpp"
+#include "mlel/vulkan_allocator.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,6 +27,25 @@ using namespace mlsdk::el::log;
 using namespace mlsdk::el::utils;
 
 namespace {
+
+TEST(MLEmulationLayerAllocator, FreesStorageWhenConstructorThrows) {
+    struct ThrowingObject {
+        explicit ThrowingObject(bool &constructorCalled) {
+            constructorCalled = true;
+            throw std::bad_alloc{};
+        }
+    };
+
+    mlsdk::el::tests::SingleAllocation allocation;
+    auto callbacks = allocation.callbacks();
+    bool constructorCalled = false;
+
+    EXPECT_THROW(mlsdk::el::layer::allocateObject<ThrowingObject>(&callbacks, constructorCalled), std::bad_alloc);
+    EXPECT_TRUE(constructorCalled);
+    EXPECT_EQ(allocation.attempts, 1u);
+    EXPECT_EQ(allocation.frees, 1u);
+    EXPECT_EQ(allocation.unexpectedFrees, 0u);
+}
 
 TEST(MLEmulationLayerLog, DefaultLogLevelHighSeverity) {
     Log testLog("VMEL_TEST_SEVERITY", "TestLog");
