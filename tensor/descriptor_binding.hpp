@@ -114,9 +114,9 @@ substituteTensorWriteDescriptorSet(const Device &dev, uint32_t descriptorWriteCo
             auto *const tensorViewARM = reinterpret_cast<TensorViewARM *>(tensorInfo->pTensorViews[j]);
 
             bufferInfos.emplace_back(VkDescriptorBufferInfo{
-                tensorViewARM->getDescriptorBuffer(dev), // buffer
-                0,                                       // offset,
-                VK_WHOLE_SIZE,                           // range
+                tensorViewARM ? tensorViewARM->getDescriptorBuffer(dev) : VK_NULL_HANDLE, // buffer
+                0,                                                                        // offset,
+                VK_WHOLE_SIZE,                                                            // range
             });
 
             writes.emplace_back(VkWriteDescriptorSet{

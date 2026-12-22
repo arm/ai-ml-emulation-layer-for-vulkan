@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Bug Fixes
+
+- Fix a crash in the tensor layer when writing null tensor view descriptors
+  with the robustness2 `nullDescriptor` feature enabled.
+
 ### Performance
 
 - Reduced the graph layer binary size by storing identical precompiled shaders
