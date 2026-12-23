@@ -101,19 +101,22 @@ TEST(MLEmulationLayerAllocator, RollsBackCommandBufferBatchWhenRegistrationFails
     RollbackTestLayer::deviceMap.erase(deviceHandle);
 }
 
-TEST(MLEmulationLayerAllocator, FreesStorageWhenConstructorThrows) {
-    struct ThrowingObject {
-        explicit ThrowingObject(bool &constructorCalled) {
-            constructorCalled = true;
+struct AllocationTestObject {
+    AllocationTestObject(bool &constructorCalled, bool shouldThrow) {
+        constructorCalled = true;
+        if (shouldThrow) {
             throw std::bad_alloc{};
         }
-    };
+    }
+};
 
+TEST(MLEmulationLayerAllocator, FreesStorageWhenConstructorThrows) {
     mlsdk::el::tests::SingleAllocation allocation;
     auto callbacks = allocation.callbacks();
     bool constructorCalled = false;
 
-    EXPECT_THROW(mlsdk::el::layer::allocateObject<ThrowingObject>(&callbacks, constructorCalled), std::bad_alloc);
+    EXPECT_THROW(mlsdk::el::layer::allocateObject<AllocationTestObject>(&callbacks, constructorCalled, true),
+                 std::bad_alloc);
     EXPECT_TRUE(constructorCalled);
     EXPECT_EQ(allocation.attempts, 1u);
     EXPECT_EQ(allocation.frees, 1u);
