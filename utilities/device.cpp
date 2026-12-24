@@ -253,8 +253,8 @@ vk::raii::Device Device::createDevice(const std::vector<const char *> &layers,
     std::vector<const char *> exts = extensions;
     const auto &vkPhysicalDevice = &(*physicalDevice);
     const auto extensionProperties = vkPhysicalDevice.enumerateDeviceExtensionProperties();
-    if (utils::hasExtension(extensionProperties, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
-        exts.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+    if (utils::hasExtension(extensionProperties, "VK_KHR_portability_subset")) {
+        exts.push_back("VK_KHR_portability_subset");
     }
 
     const vk::DeviceCreateInfo deviceCreateInfo{
